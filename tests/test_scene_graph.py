@@ -1,0 +1,122 @@
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from EasySceneGraphFusion.base.classes import Relationship, SceneGraph, SceneObject
+
+
+class SceneGraphTests(unittest.TestCase):
+    def setUp(self):
+        self.graph = SceneGraph("frame", source="detector")
+        self.dog = self.graph.add_object(SceneObject("dog", confidence=0.9))
+        self.cat = self.graph.add_object(SceneObject("cat", confidence=0.8))
+        self.other_dog = self.graph.add_object(SceneObject("dog", confidence=0.2))
+        self.forward = self.graph.add_relationship(
+            Relationship(self.dog.uid, "near", self.cat.uid, confidence=0.8)
+        )
+        self.reverse = self.graph.add_relationship(
+            Relationship(self.cat.uid, "above", self.dog.uid, confidence=0.7)
+        )
+        self.unrelated = self.graph.add_relationship(
+            Relationship(self.cat.uid, "near", self.other_dog.uid, confidence=0.9)
+        )
+
+    def test_constructor_and_additions_assign_graph_ownership(self):
+        for item in (*self.graph.objects.values(), *self.graph.relationships.values()):
+            self.assertEqual(item.scene_graph_id, self.graph.scene_graph_id)
+        graph = SceneGraph(
+            "other-frame",
+            objects={self.dog.uid: self.dog, self.cat.uid: self.cat},
+            relationships={(self.dog.uid, self.cat.uid): self.forward},
+        )
+
+        self.assertEqual(self.dog.scene_graph_id, graph.scene_graph_id)
+        self.assertEqual(self.forward.scene_graph_id, graph.scene_graph_id)
+
+    def test_lookups_use_current_labels_and_both_relationship_directions(self):
+        self.assertIs(self.graph.object_by_uid(self.dog.uid), self.dog)
+        self.assertIsNone(self.graph.object_by_uid(uuid4()))
+        self.assertEqual(self.graph.objects_by_label("DOG"), [self.dog, self.other_dog])
+        self.dog.label = "hound"
+        self.assertEqual(self.graph.objects_by_label("dog"), [self.other_dog])
+        self.assertEqual(self.graph.relationships_for(self.dog.uid), [self.forward, self.reverse])
+        self.assertEqual(self.graph.relationships_for(uuid4()), [])
+
+    def test_removing_object_removes_incoming_and_outgoing_edges_only(self):
+        self.graph.remove(self.dog.uid)
+        self.graph.remove(uuid4())
+
+        self.assertEqual(set(self.graph.objects), {self.cat.uid, self.other_dog.uid})
+        self.assertEqual(list(self.graph.relationships.values()), [self.unrelated])
+
+    def test_removing_relationship_between_two_objects_keeps_unrelated_edges(self):
+        self.graph.remove_relationship(self.dog.uid, self.cat.uid)
+        self.graph.remove_relationship(self.cat.uid, self.dog.uid)
+        
+        self.assertEqual(list(self.graph.relationships.values()), [self.unrelated])
+        self.assertEqual(len(self.graph.objects), 3)
+    def test_removing_relationship_by_key_removes_correct_edge(self):
+        self.graph.remove_relationship_by_key((self.dog.uid, self.cat.uid))
+
+        self.assertNotIn((self.dog.uid, self.cat.uid), self.graph.relationships)
+        self.assertIn((self.cat.uid, self.dog.uid), self.graph.relationships)
+    def test_removing_multiple_relationships_with_object_uuid(self):
+        self.graph.remove(self.dog.uid)
+
+        self.assertNotIn((self.dog.uid, self.cat.uid), self.graph.relationships)
+        self.assertNotIn((self.cat.uid, self.dog.uid), self.graph.relationships)
+        self.assertIn((self.cat.uid, self.other_dog.uid), self.graph.relationships)
+    def test_removing_relationship_by_endpoint_key_keeps_reverse_edge(self):
+        self.graph.remove_relationship(self.dog.uid, self.cat.uid)
+
+        self.assertNotIn((self.dog.uid, self.cat.uid), self.graph.relationships)
+        self.assertIs(self.graph.relationships[(self.cat.uid, self.dog.uid)], self.reverse)
+        self.assertIs(self.graph.relationships[(self.cat.uid, self.other_dog.uid)], self.unrelated)
+
+    def test_summary_sorts_and_deduplicates_labels_and_predicates(self):
+        self.assertEqual(self.graph.to_dict(), {
+            "image_id": "frame",
+            "source": "detector",
+            "num_objects": 3,
+            "num_relationships": 3,
+            "labels": ["cat", "dog"],
+            "predicates": ["above", "near"],
+        })
+
+    def test_merge_combines_graph_contents_using_dictionary_keys(self):
+        other = SceneGraph("frame")
+        bird = other.add_object(SceneObject("bird"))
+        merged = SceneGraph.merge([self.graph, other])
+
+        self.assertEqual(set(merged.objects), {*self.graph.objects, bird.uid})
+        self.assertEqual(set(merged.relationships), set(self.graph.relationships))
+
+    def test_merging_no_graphs_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "No graphs"):
+            SceneGraph.merge([])
+
+    def test_confidence_filter_includes_threshold_and_removes_dangling_edges(self):
+        filtered = self.graph.filter_by_confidence(0.8)
+
+        self.assertEqual(filtered.image_id, self.graph.image_id)
+        self.assertEqual(filtered.source, self.graph.source)
+        self.assertEqual(set(filtered.objects), {self.dog.uid, self.cat.uid})
+        self.assertEqual(list(filtered.relationships), [(self.dog.uid, self.cat.uid)])
+        self.assertEqual(len(self.graph.objects), 3)
+        self.assertEqual(len(self.graph.relationships), 3)
+
+    def test_visualisation_uses_current_labels_and_predicates(self):
+        self.graph.relationships = {(self.dog.uid, self.cat.uid): self.forward}
+        self.dog.label = "hound"
+        self.forward.predicate = "on"
+        with patch.object(self.graph, "_draw_network") as draw:
+            self.graph.visualise(show_plot=False)
+
+        network = draw.call_args.kwargs["network"]
+        self.assertEqual(network.nodes[self.dog.uid]["label"], "hound")
+        self.assertEqual(network[self.dog.uid][self.cat.uid]["label"], "on")
+        self.assertFalse(draw.call_args.kwargs["show_plot"])
+
+
+if __name__ == "__main__":
+    unittest.main()

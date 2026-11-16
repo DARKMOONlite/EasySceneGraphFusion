@@ -23,7 +23,7 @@ from EasySceneGraphFusion.fusion import (
     SceneGraph,
     SceneGraphFusion,
     SceneObject,
-    Standardiser,
+    WuPalmerStandardiser,
     load_scene_graph_json,
     scene_graph_to_dict,
 )
@@ -74,7 +74,7 @@ class CliCompatibilityTests(unittest.TestCase):
         graph.add_relationship(Relationship(dog.uid, "beside", cat.uid))
         graph.add_relationship(Relationship(cat.uid, "unknown", dog.uid))
         graph.add_relationship(Relationship(dog.uid, "near", unknown.uid))
-        standardiser = Standardiser()
+        standardiser = WuPalmerStandardiser()
         standardiser.set_vocabulary({"dog", "cat"}, {"near"}, strict=True)
         standardiser.set_forced_synonym_maps({"dogs": "dog"}, {"beside": "near"})
 
@@ -84,14 +84,13 @@ class CliCompatibilityTests(unittest.TestCase):
         self.assertEqual(dog.label, "dog")
         self.assertEqual(list(graph.relationships), [(dog.uid, cat.uid)])
         relationship = graph.relationships[(dog.uid, cat.uid)]
-        self.assertEqual(relationship.predicate, "beside")
-        self.assertEqual(relationship.canonical_predicate, "near")
+        self.assertEqual(relationship.predicate, "near")
         self.assert_graph_integrity(graph)
 
     def test_standardisation_updates_label_lookups_summary_and_export(self):
         graph = SceneGraph("labels")
         dog = graph.add_object(SceneObject(" Dogs ", attributes=["brown"]))
-        standardiser = Standardiser()
+        standardiser = WuPalmerStandardiser()
         standardiser._lemmatise = Mock(return_value="dog")
 
         standardiser.standardise(graph)
@@ -142,7 +141,7 @@ class CliCompatibilityTests(unittest.TestCase):
         path_a, path_b = self.root / "a.json", self.root / "b.json"
         self.write_graph(path_a)
         self.write_graph(path_b, label="person")
-        standardiser = Standardiser()
+        standardiser = WuPalmerStandardiser()
         standardiser.set_forced_synonym_maps({"man": "person", "bike": "bicycle"}, {"above": "on"})
 
         result = compare_paths(path_a, path_b, standardiser, SceneGraphFusion())
@@ -172,7 +171,7 @@ class CliCompatibilityTests(unittest.TestCase):
 
     def test_fusion_label_filter_preserves_graph_dictionaries(self):
         graph = load_scene_graph_json(self.write_graph_path())
-        standardiser = Standardiser()
+        standardiser = WuPalmerStandardiser()
         standardiser.set_forced_synonym_maps({"man": "person", "bike": "bicycle"})
         standardiser.standardise(graph)
         fusion = SceneGraphFusion(FusionConfig(label_set={"person"}))
@@ -210,12 +209,12 @@ class CliCompatibilityTests(unittest.TestCase):
         base_tracker.BaseTracker = Mock
         tracker_zoo = ModuleType("boxmot.trackers.tracker_zoo")
         tracker_zoo.create_tracker = Mock(return_value=tracker)
-        with patch.dict(sys.modules, {
+        self.enterContext(patch.dict(sys.modules, {
             "boxmot.trackers.basetracker": base_tracker,
             "boxmot.trackers.tracker_zoo": tracker_zoo,
-        }):
-            cli = importlib.import_module("EasySceneGraphFusion.cli.stabilise")
-            tracking = importlib.import_module("EasySceneGraphFusion.temporal.tracking")
+        }))
+        cli = importlib.import_module("EasySceneGraphFusion.cli.stabilise")
+        tracking = importlib.import_module("EasySceneGraphFusion.temporal.tracking")
         self.enterContext(patch("EasySceneGraphFusion.temporal.stabiliser.create_tracker", return_value=tracker))
         for index in range(2):
             self.write_graph(self.root / "graphs" / f"{index}.json")

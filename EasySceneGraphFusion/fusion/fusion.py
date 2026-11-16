@@ -266,7 +266,7 @@ class SceneGraphFusion:
                 exact_groups: dict[str, list[Relationship]] = {} # group relationships by exact predicate match
                 
                 for relationship in relationships: #? dont need the graph index, as it has to match 100% to merge, i dont think there are any sggs that produce multiple identical edges
-                    exact_groups.setdefault(relationship.canonical_predicate, []).append(relationship)
+                    exact_groups.setdefault(relationship.predicate, []).append(relationship)
                 for group in exact_groups.values():
                     primary = max(group, key=lambda relationship: relationship.confidence)
                     merged_relationships.append(

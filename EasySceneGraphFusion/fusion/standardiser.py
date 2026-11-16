@@ -6,6 +6,7 @@ consistent canonical vocabulary before fusion.
 """
 
 from __future__ import annotations
+from abc import ABC, abstractmethod
 from uuid import UUID
 from sortedcontainers import SortedSet
 #! for some reason importing spacy is causing errors in some scripts that dont use it, so we import it lazily in the Standardiser class
@@ -21,7 +22,10 @@ from EasySceneGraphFusion.base.classes import SceneGraph
 
 
 
-class Standardiser:
+
+
+
+class Standardiser(ABC):
     """Normalise object labels and relationship predicates across scene graphs.
 
     Pipeline applied per label:
@@ -71,20 +75,25 @@ class Standardiser:
             self.strict = True
 
     def standardise(self, graph: SceneGraph) -> SceneGraph:
-        """Overwrite object labels and set canonical predicates in-place."""
+        """Overwrite object labels and relationship predicates in-place."""
+        objects_to_remove = []
         for obj in list(graph.objects.values()):
             new_label = self.canonicalise_label(obj.label)
             if new_label is None:
-                graph.remove(obj.uid)
+                objects_to_remove.append(obj.uid)
             else:
                 obj.label = new_label
-            
+        for uid in objects_to_remove:
+            graph.remove(uid)
+        relationships_to_remove = []
         for key, rel in list(graph.relationships.items()):
             new_predicate = self.canonicalise_predicate(rel.predicate)
             if new_predicate is None:
-                graph.remove_relationship(key)
+                relationships_to_remove.append(key)
             else:
-                rel.canonical_predicate = new_predicate
+                rel.predicate = new_predicate
+        for key in relationships_to_remove:
+            graph.remove_relationship(key[0], key[1])
                 
         return graph
     
@@ -106,7 +115,7 @@ class Standardiser:
             return lemma
 
         # Step 3: check against every known canonical label via WordNet similarity
-        canonical = self._find_wordnet_match(lemma, self._object_vocabulary)
+        canonical = self._find_match(lemma, self._object_vocabulary)
         if canonical is not None:
             return canonical
 
@@ -158,7 +167,18 @@ class Standardiser:
         doc = self.nlp(text)
         return " ".join(token.lemma_ for token in doc).strip()
 
-    def _find_wordnet_match(self, term: str, candidates: set[str]) -> str | None:
+
+    @abstractmethod
+    def _find_match(self, term: str, candidates: set[str]) -> str | None:
+        """Abstract method to find the best match for a term among candidates."""
+
+
+
+class WuPalmerStandardiser(Standardiser):
+    def __init__(self, *args, wup_threshold: float = 0.9, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.wup_threshold = wup_threshold
+    def _find_match(self, term: str, candidates: set[str]) -> str | None:
         """Return the candidate with highest Wu-Palmer confidence above threshold."""
         best_score = 0.0
         best_candidate = None

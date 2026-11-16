@@ -255,7 +255,7 @@ def scene_graph_to_dict(graph: SceneGraph) -> dict:
     for rel in graph.relationships.values():
         relationships.append({
             "subject_id": uid_to_id.get(rel.subject_uid, rel.subject_uid),
-            "predicate": rel.canonical_predicate or rel.predicate,
+            "predicate": rel.predicate,
             "object_id": uid_to_id.get(rel.object_uid, rel.object_uid),
             "confidence": rel.confidence,
             "source": rel.source,

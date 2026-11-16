@@ -283,8 +283,7 @@ class NetworkFlow:
         signature: Counter[tuple[str, str]] = Counter()
         for rel in rels:
             role = "subject" if rel.subject_uid == obj.uid else "object"
-            predicate = rel.canonical_predicate or rel.predicate
-            signature[(role, predicate)] += 1
+            signature[(role, rel.predicate)] += 1
         return signature
 
     def _relationship_penalty(

@@ -78,7 +78,7 @@ class TemporalSceneGraph:
                 object_uid = representative_uid_by_object_uid.get(rel.object_uid, rel.object_uid)
                 if subject_uid == object_uid:
                     continue
-                key = (subject_uid, rel.canonical_predicate, object_uid)
+                key = (subject_uid, rel.predicate, object_uid)
                 if key in seen_relationships:
                     continue
                 seen_relationships.add(key)
@@ -89,7 +89,6 @@ class TemporalSceneGraph:
                         object_uid=object_uid,
                         confidence=rel.confidence,
                         source=rel.source,
-                        canonical_predicate=rel.canonical_predicate,
                     )
                 )
 

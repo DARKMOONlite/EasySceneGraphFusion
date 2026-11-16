@@ -10,7 +10,7 @@ from PIL import Image
 
 from EasySceneGraphFusion.cli.defaults import _DEFAULT_OBJECT_SYNONYMS, _DEFAULT_PREDICATE_SYNONYMS
 from EasySceneGraphFusion.cli.overlay import image_for_graph
-from EasySceneGraphFusion.fusion import Standardiser, load_scene_graph_json, save_scene_graph_json
+from EasySceneGraphFusion.fusion import WuPalmerStandardiser, load_scene_graph_json, save_scene_graph_json
 from EasySceneGraphFusion.base.io import collect_scene_graph_files
 from EasySceneGraphFusion.temporal import TemporalStabaliser
 
@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> None:
     except (FileNotFoundError, ValueError) as exc:
         parser.error(str(exc))
 
-    standardiser = Standardiser()
+    standardiser = WuPalmerStandardiser()
     standardiser.set_forced_synonym_maps(
         _DEFAULT_OBJECT_SYNONYMS.copy(), _DEFAULT_PREDICATE_SYNONYMS.copy()
     )

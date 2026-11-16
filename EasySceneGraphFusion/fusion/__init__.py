@@ -18,7 +18,7 @@ from ..base.io import (
     scene_graph_to_dict,
 )
 from ..base.classes import BoundingBox, Relationship, SceneGraph, SceneGraphJsonEncoder, SceneObject
-from .standardiser import Standardiser
+from .standardiser import Standardiser, WuPalmerStandardiser
 
 __all__ = [
     "BoundingBox",
@@ -30,6 +30,7 @@ __all__ = [
     "SceneGraphJsonEncoder",
     "SceneObject",
     "Standardiser",
+    "WuPalmerStandardiser",
     "load_coco_detections",
     "load_scene_graph_json",
     "load_scene_graphs_json",

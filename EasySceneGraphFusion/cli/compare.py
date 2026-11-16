@@ -15,7 +15,7 @@ from EasySceneGraphFusion.fusion import (
     FusionConfig,
     SceneGraph,
     SceneGraphFusion,
-    Standardiser,
+    WuPalmerStandardiser,
     load_scene_graph_json,
 )
 from EasySceneGraphFusion.fusion.wordnet import install_wordnet
@@ -154,7 +154,7 @@ def compare_scene_graphs(
     graph_b_relationships = Counter(
         (
             relationship.subject_uid,
-            relationship.canonical_predicate,
+            relationship.predicate,
             relationship.object_uid,
         )
         for relationship in graph_b.relationships.values()
@@ -168,7 +168,7 @@ def compare_scene_graphs(
             continue
         candidate = (
             mapped_subject,
-            relationship.canonical_predicate,
+            relationship.predicate,
             mapped_object,
         )
         if graph_b_relationships[candidate] > 0:
@@ -212,7 +212,7 @@ def format_comparison_table(comparison: SceneGraphComparison) -> str:
 def compare_paths(
     graph_a_path: Path,
     graph_b_path: Path,
-    standardiser: Standardiser,
+    standardiser: WuPalmerStandardiser,
     fusion: SceneGraphFusion,
 ) -> FolderComparison:
     """Compare a pair of JSON files or all relative-path matches in two folders."""
@@ -258,7 +258,7 @@ def main() -> None:
     args = parser.parse_args()
 
     install_wordnet()
-    standardiser = Standardiser(wup_threshold=args.wup_threshold)
+    standardiser = WuPalmerStandardiser(wup_threshold=args.wup_threshold)
     standardiser.set_forced_synonym_maps(
         _DEFAULT_OBJECT_SYNONYMS.copy(), _DEFAULT_PREDICATE_SYNONYMS.copy()
     )

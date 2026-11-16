@@ -20,7 +20,7 @@ if str(ILP_PROJECT_ROOT) not in sys.path:
 
 from EasySceneGraphFusion.cli.filter import OBJECT_BLACKLIST, filter_scene_graph
 from EasySceneGraphFusion.base.io import load_scene_graph_json, scene_graph_to_dict
-from EasySceneGraphFusion.fusion.standardiser import Standardiser
+from EasySceneGraphFusion.fusion.WuPalmerStandardiser import WuPalmerStandardiser
 from EasySceneGraphFusion.integrations.nuscenes.database import DBRow, DatabaseManager
 from EasySceneGraphFusion.integrations.nuscenes.util.windowing import build_scene_windows_by_length
 from EasySceneGraphFusion.temporal.stabiliser import TemporalStabaliser
@@ -243,16 +243,16 @@ def _build_action_result_windows(
 # Each process creates these once, then reuses them for its assigned batch.
 _worker_args = None
 _worker_images_root: Path | None = None
-_worker_standardiser = None
+_worker_WuPalmerStandardiser = None
 _worker_stabiliser = None
 
 
 def _initialise_worker(args, images_root: Path) -> None:
-    global _worker_args, _worker_images_root, _worker_standardiser, _worker_stabiliser
+    global _worker_args, _worker_images_root, _worker_WuPalmerStandardiser, _worker_stabiliser
     _worker_args = args
     _worker_images_root = images_root
     blacklist = set() if args.no_blacklist else OBJECT_BLACKLIST
-    _worker_standardiser = Standardiser(blacklist=blacklist)
+    _worker_WuPalmerStandardiser = WuPalmerStandardiser(blacklist=blacklist)
     _worker_stabiliser = TemporalStabaliser()
 
 
@@ -278,7 +278,7 @@ def _process_window(window_job: dict) -> tuple[int, int, float, int]:
             return 0, 0, 0.0, 0
         scene_graph_paths.append(scene_graph_path)
         scene_graph = load_scene_graph_json(scene_graph_path, source=str(graph_rel_path))
-        scene_graphs.append(filter_scene_graph(scene_graph, _worker_standardiser))
+        scene_graphs.append(filter_scene_graph(scene_graph, _worker_WuPalmerStandardiser))
         image_arrays.append(np.array(Image.open(image_path)))
     if not scene_graphs:
         return 0, 0, 0.0, 0

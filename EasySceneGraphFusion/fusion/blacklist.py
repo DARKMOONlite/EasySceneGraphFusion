@@ -16,6 +16,6 @@ def blacklist_scene_graph(
             graph.remove(obj.uid)
     graph.relationships = {
         key: rel for key, rel in graph.relationships.items()
-        if rel.predicate not in predicates and rel.canonical_predicate not in predicates
+        if rel.predicate not in predicates
     }
     return graph

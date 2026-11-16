@@ -7,7 +7,7 @@ from pathlib import Path
 
 from EasySceneGraphFusion.fusion import (
     SceneGraph,
-    Standardiser,
+    WuPalmerStandardiser,
     load_scene_graphs_json,
     save_scene_graph_json,
 )
@@ -22,7 +22,7 @@ from tqdm import tqdm
 
 def filter_scene_graph(
     graph: SceneGraph,
-    standardiser: Standardiser,
+    standardiser: WuPalmerStandardiser,
     blacklist: set[str] | None = None,
     relationship_blacklist: set[str] | None = None,
 ) -> SceneGraph:
@@ -50,7 +50,7 @@ def output_paths_for(
 
 def process_folder(input_root: Path, output_root: Path, blacklist: set[str], relationship_blacklist: set[str]) -> int:
     """Process all JSON files under *input_root* and write filtered graphs to *output_root*."""
-    standardiser = Standardiser()
+    standardiser = WuPalmerStandardiser()
     standardiser.set_forced_synonym_maps(
         _DEFAULT_OBJECT_SYNONYMS.copy(), _DEFAULT_PREDICATE_SYNONYMS.copy()
     )

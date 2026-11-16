@@ -7,6 +7,7 @@ standardisation and merging.
 
 from __future__ import annotations
 
+import copy
 from enum import Enum
 from random import random
 import json
@@ -127,9 +128,8 @@ class Relationship:
 
     Attributes:
         subject_uid: UID of the subject SceneObject.
-        predicate: Relationship label (e.g. "on", "holding", "next to").
+        predicate: Relationship label, updated in-place by the Standardiser.
         object_uid: UID of the object SceneObject.
-        canonical_predicate: Standardised predicate after normalisation. set in the __init__ method if not provided.
         confidence: Confidence from the source model.
         source: Name of the source that produced this relationship.
         scene_graph_id: Unique identifier of the scene graph this relationship belongs to. is set when added to a graph
@@ -140,13 +140,10 @@ class Relationship:
     object_uid: uuid.UUID
     confidence: float = 1.0
     source: str = ""
-    canonical_predicate: str = ""
     scene_graph_id: uuid.UUID|None = None 
 
     def __post_init__(self):
         self.predicate = self.predicate.strip().lower()
-        if not self.canonical_predicate:
-            self.canonical_predicate = self.predicate
 
 
 class SceneGraphShape(Enum):
@@ -209,17 +206,21 @@ class SceneGraph:
     def remove(self, uid: uuid.UUID) -> None:
         """Remove an object and its incident relationships by UID."""
         self.objects.pop(uid, None)
-        self.relationships = {
-            k: v for k, v in self.relationships.items()
-            if v.subject_uid != uid and v.object_uid != uid
-        }
-    def remove_relationship(self, uid1: uuid.UUID,uid2: uuid.UUID=None) -> None:
-        """Remove a relationship by UID."""
-        if uid2 is None:
-            self.relationships = {k: v for k, v in self.relationships.items() if v.uid != uid1}
-        else:
-            self.relationships = {k: v for k, v in self.relationships.items() if not ((v.subject_uid == uid1 and v.object_uid == uid2) or (v.subject_uid == uid2 and v.object_uid == uid1))}
+        self.remove_relationship(uid) # removes all relationships between uid and anything else
 
+    def remove_relationship(self, uid1: uuid.UUID,uid2: uuid.UUID=None,bidirectional: bool=False) -> None:
+        """Remove a relationship by UID.If *uid2* is None, remove all relationships involving *uid1*. otherwise, remove the specific relationship between *uid1* and *uid2*."""
+        if uid2 is None:
+            self.relationships = {k: v for k, v in self.relationships.items()
+                                if v.subject_uid != uid1 and v.object_uid != uid1}
+        else:
+            self.relationships = {k: v for k, v in self.relationships.items()
+                                if not ((v.subject_uid == uid1 and v.object_uid == uid2)
+                                    or (bidirectional and
+                                        v.subject_uid == uid2 and v.object_uid == uid1))}
+    def remove_relationship_by_key(self, key: tuple[uuid.UUID, uuid.UUID], bidirectional: bool=False) -> None:
+        """Remove a relationship by its endpoint key."""
+        self.remove_relationship(key[0], key[1], bidirectional=bidirectional)
     def to_dict(self) -> dict:
         """Return a compact summary of the graph contents."""
         return {
@@ -228,7 +229,7 @@ class SceneGraph:
             "num_objects": len(self.objects),
             "num_relationships": len(self.relationships),
             "labels": sorted({o.label for o in self.objects.values()}),
-            "predicates": sorted({r.canonical_predicate for r in self.relationships.values()}),
+            "predicates": sorted({r.predicate for r in self.relationships.values()}),
         }
     def visualise(self,
             node_labels:bool=True,
@@ -241,7 +242,7 @@ class SceneGraph:
         for obj in self.objects.values():
             G.add_node(obj.uid,label=obj.label)
         for rel in self.relationships.values():
-            G.add_edge(rel.subject_uid,rel.object_uid,label=rel.canonical_predicate)
+            G.add_edge(rel.subject_uid,rel.object_uid,label=rel.predicate)
         
         self._draw_network(network=G,
                     and_edge_labels=edge_labels,
@@ -280,67 +281,25 @@ class SceneGraph:
 
     @classmethod
     def merge(cls, graphs: list[SceneGraph]) -> SceneGraph:
-        """Merge multiple scene graphs into one, combining objects and relationships."""
+        """Merge multiple scene graphs into one, combining objects and relationships. does not handle conflicts. and does not fuse them together"""
         if not graphs:
             raise ValueError("No graphs to merge")
         merged = cls(image_id=graphs[0].image_id, source="merged")
-        object_merge_dict = {}
-        relationships = []
         for graph in graphs:
-            uid_to_object = {obj.uid: obj for obj in merged.objects}
-
-            object_merge_dict |= uid_to_object
-            relationships.extend(graph.relationships)
-        merged.objects = list(object_merge_dict.values())
-        merged.relationships = relationships
-
+            merged.objects |= graph.objects
+            merged.relationships |= graph.relationships
         return merged
 
     def filter_by_confidence(self, threshold: float) -> SceneGraph:
         """Filter objects and relationships based on a confidence threshold."""
-        filtered_objects = [obj for obj in self.objects if obj.confidence >= threshold]
-        filtered_uids = {obj.uid for obj in filtered_objects}
-        filtered_relationships = [
-            rel
-            for rel in self.relationships.values()
-            if rel.subject_uid in filtered_uids
-            and rel.object_uid in filtered_uids
-            and rel.confidence >= threshold
-        ]
-        return SceneGraph(
-            image_id=self.image_id,
-            source=self.source,
-            objects=filtered_objects,
-            relationships=filtered_relationships,
-        )
+        graph = copy.deepcopy(self)
+        objects_to_remove = [uid for uid, obj in self.objects.items() if obj.confidence < threshold]
+        for uid in objects_to_remove:
+            graph.remove(uid)
             
-            
-    @classmethod
-    def merge(cls, graphs: list[SceneGraph]) -> SceneGraph:
-        """Merge multiple scene graphs into one, combining objects and relationships."""
-        if not graphs:
-            raise ValueError("No graphs to merge")
-        merged = cls(image_id=graphs[0].image_id, source="merged")
-        object_merge_dict= {}
-        relationships =[]
-        for graph in graphs:
-            uid_to_object = {obj.uid: obj for obj in merged.objects.values()}
-            uid_to_object |= {obj.uid: obj for obj in graph.objects.values()}
-            object_merge_dict |= uid_to_object
-            relationships.extend(graph.relationships.values())
-        merged.objects = {obj.uid: obj for obj in object_merge_dict.values()}
-        merged.relationships = {rel.uid: rel for rel in relationships}
-        
-        return merged
+        relationships_to_remove = [key for key, rel in self.relationships.items() if rel.confidence < threshold]
+        for key in relationships_to_remove:
+            graph.remove_relationship(key[0], key[1])
 
-    def filter_by_confidence(self, threshold: float)->SceneGraph:
-        """Filter objects and relationships based on a confidence threshold."""
-        filtered_objects = [obj for obj in self.objects.values() if obj.confidence >= threshold]
-        filtered_uids = {obj.uid for obj in filtered_objects}
-        filtered_relationships = [rel for rel in self.relationships.values() if rel.subject_uid in filtered_uids and rel.object_uid in filtered_uids and rel.confidence >= threshold]
-        return SceneGraph(
-            image_id=self.image_id,
-            source=self.source,
-            objects=filtered_objects,
-            relationships=filtered_relationships
-        )
+        return graph
+

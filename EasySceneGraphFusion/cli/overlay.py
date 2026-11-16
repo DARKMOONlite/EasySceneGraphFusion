@@ -68,7 +68,7 @@ def overlay(graph: SceneGraph, image: Image.Image, font_size: int = 14) -> Image
             continue
         start, end = subject.bbox.centre, object_.bbox.centre
         _arrow(draw, start, end)
-        label = relationship.canonical_predicate or relationship.predicate
+        label = relationship.predicate
         width, height = _text_size(draw, label, font)
         x, y = (start[0] + end[0]) / 2, (start[1] + end[1]) / 2
         draw.rectangle((x - 1, y - 1, x + width + 2, y + height + 2), fill="black")
