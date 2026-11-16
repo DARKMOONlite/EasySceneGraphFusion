@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from math import sqrt
 from dataclasses import astuple, dataclass, field, replace
-from typing import Callable, Hashable
+from typing import Callable, Hashable, Literal
 from uuid import UUID
 
 from EasySceneGraphFusion.base.classes import BoundingBox, Relationship, SceneGraph, SceneObject
@@ -39,7 +39,6 @@ class FusionConfig:
     semantic_threshold: float = 0.6
     """Minimum Wu-Palmer similarity score (on canonical labels) to accept a
     semantic match between two objects. if set to 0.0, any non-zero similarity is accepted."""
-    
     relationship_semantic_threshold: float = 0.8
 
     require_spatial_overlap: bool = True
@@ -52,22 +51,14 @@ class FusionConfig:
     """When ``True``, the confidence of a merged object or relationship is calculated as the
     inverse of the product of the inverse confidences of its constituent objects.
     """
-    relationship_exact_merging: bool = False
-    """When ``True``, relationships are only merged if their canonical predicates match.
-    When ``False``, relationships with the same subject and object are merged, taking the highest confidence predicate or the wupalmer comparison is done."""
-    
-    relationship_wupalmer_merging: bool = True
-    """When ``True``, Wu-Palmer similarity of relationship predicates determines whether they are
-    similar enough to be merged. If ``False``, it takes the highest confidence relationship."""
+    relationship_merge_mode: Literal["none", "exact", "wupalmer"] = "wupalmer"
+    """Group relationships by exact predicate, Wu-Palmer similarity, or not at all.
+    Exact grouping allows same-input duplicates; Wu-Palmer grouping does not."""
     
     multi_graph:bool = True
     """Keep parallel edges after relationship merging. If ``False``, keep only
     the highest-confidence merged relationship for each directed object pair."""
     
-    label_set: set[str] | None = None
-    """Optional set of allowed canonical labels. If provided, the merged scene_graph will only contain objects whose canonical label is in this set. This can be used to enforce a consistent label space across sources."""
-    
-
 
 
 # ---------------------------------------------------------------------------
@@ -109,13 +100,8 @@ class ObjectMatch:
 # Fusion engine
 # ---------------------------------------------------------------------------
 
-class SceneGraphFusion:
+class SceneGraphFusion :
     """Merge multiple :class:`SceneGraph` instances into one unified graph.
-
-    Usage::
-
-        fusion = SceneGraphFusion(config=FusionConfig(iou_threshold=0.4))
-        merged = fusion.fuse([graph_a, graph_b, graph_c])
     """
 
     def __init__(self, config: FusionConfig | None = None):
@@ -140,34 +126,15 @@ class SceneGraphFusion:
                 )
                 all_matches.extend(matches)
         return all_matches
-
-    def fuse(self, graphs: list[SceneGraph]) -> SceneGraph:
-        """Merge a list of scene graphs and return the unified result.
-
-        All input graphs should already have been passed through the
-        :class:`~pipeline.standardiser.Standardiser` so that object labels
-        are standardised.
-        """
-        if not graphs:
-            return SceneGraph(image_id="")
-        merged = self.merge_scene_graphs(graphs)
-            
-        if self.config.label_set is not None: # filter out objects whose canonical label is not in the allowed set
-            for obj in list(merged.objects.values()):
-                if obj.label not in self.config.label_set:
-                    merged.remove(obj.uid)
-        
-        return merged
-
     # ------------------------------------------------------------------
     # Multi-graph merge
     # ------------------------------------------------------------------
     
     def merge_scene_graphs(self, scene_graphs: list[SceneGraph]) -> SceneGraph:
-        """Merge all graphs in one pass so group values are order-independent."""
+        """Merge all graphs in one pass so results are order-independent."""
         if not scene_graphs:
             return SceneGraph(image_id="")
-
+        #? collate all objects and create possible candidates to merge
         objects = [obj for graph in scene_graphs for obj in graph.objects.values()]
 
         candidates: list[tuple[float, SceneObject, SceneObject]] = [] # candidates to merge that are above the threshold.
@@ -194,7 +161,7 @@ class SceneGraphFusion:
         uid_set = DisjointSet([obj.uid for obj in objects]) # union-find structure to track which objects have been merged together
         uid_to_scene_graph_id = {obj.uid: obj.scene_graph_id for obj in objects}
         for _, obj_a, obj_b in sorted(candidates, key=lambda candidate: (candidate[0], astuple(candidate[1]), astuple(candidate[2]))  , reverse=True): # ponytail: global greedy matching
-            if obj_a.uid == obj_b.uid:
+            if obj_a.uid == obj_b.uid: 
                 continue
             scene_graphs_a = {uid_to_scene_graph_id[uid] for uid in uid_set.subset(obj_a.uid)}
             scene_graphs_b = {uid_to_scene_graph_id[uid] for uid in uid_set.subset(obj_b.uid)}
@@ -245,10 +212,24 @@ class SceneGraphFusion:
     # Relationship merging
     # ------------------------------------------------------------------
 
-    def merge_relationships(self,scene_graphs:list[SceneGraph],uid_set:DisjointSet)->list[Relationship]:
+    def merge_relationships(
+        self, scene_graphs: list[SceneGraph], uid_set: DisjointSet
+    ) -> list[Relationship]:
         
-        #? remap relationships to the merged object uids, and group them by (subject_uid, object_uid)
-        relationships_by_endpoints: dict[tuple[UUID, UUID], list[ Relationship]] = {}
+        match self.config.relationship_merge_mode:
+            case "none":
+                group_relationships = self._group_relationships_individually
+            case "exact":
+                group_relationships = self._group_relationships_exact
+            case "wupalmer":
+                group_relationships = self._group_relationships_wupalmer
+            case _:
+                raise ValueError(
+                    f"Unknown relationship merge mode: {self.config.relationship_merge_mode!r}. "
+                    f"Expected one of: none, exact, wupalmer"
+                )
+
+        relationships_by_endpoints: dict[tuple[UUID, UUID], list[Relationship]] = {}
         for graph in scene_graphs:
             for relationship in graph.relationships.values():
                 subject_uid = min(uid_set.subset(relationship.subject_uid), key=str)
@@ -258,74 +239,78 @@ class SceneGraphFusion:
                 )
 
         merged_relationships: list[Relationship] = []
-        
-        for (subject_uid, object_uid), relationships in sorted(relationships_by_endpoints.items(), key=lambda item: tuple(map(str, item[0])), ):
-            endpoint_relationships: list[Relationship] = []
-    # ------------------------------------------------------------------
-    # Exact Merging : merge relationships only if their canonical predicates match
-    # ------------------------------------------------------------------
-            if self.config.relationship_exact_merging:
-                exact_groups: dict[str, list[Relationship]] = {} # group relationships by exact predicate match
-                
-                for relationship in relationships: #? dont need the graph index, as it has to match 100% to merge, i dont think there are any sggs that produce multiple identical edges
-                    exact_groups.setdefault(relationship.predicate, []).append(relationship)
-                for group in exact_groups.values():
-                    primary = max(group, key=lambda relationship: relationship.confidence)
-                    endpoint_relationships.append(
-                        replace(
-                            primary,
-                            confidence=self._merge_confidences([relationship.confidence for relationship in group]),
-                            source=_join_sources(*(relationship.source for relationship in group)),
-                        )
-                    )
-                    
-    # ------------------------------------------------------------------
-    # Wu Palmer relationship merging : merge greedily based on semantic similarity of predicates, but only if they are from different input graphs
-    # ------------------------------------------------------------------
-            elif self.config.relationship_wupalmer_merging:
-                #? calculate the semantic similarity between all pairs of relationships and merge those that are above the threshold
-                candidates: list[tuple[float, int, int]] = []
-                for index, relationship in enumerate(relationships):
-                    for other_index, relationship2 in enumerate(relationships[index + 1:], index + 1):
-                        if relationship.scene_graph_id == relationship2.scene_graph_id:
-                            continue
-                        similarity = self._semantic_similarity(relationship, relationship2, WordNetType.VERB)
-                        if similarity >= self.config.relationship_semantic_threshold:
-                            candidates.append((similarity, index, other_index))
 
-                relationship_set = DisjointSet(range(len(relationships)))
-                # we go through every candidate to merge in confidence order, and merge them.
-                for _, index_a, index_b in sorted( candidates, key=lambda candidate: (candidate[0],astuple(relationships[candidate[1]]),astuple(relationships[candidate[2]])), reverse=True):
-                    graphs_a = {relationships[index].scene_graph_id for index in relationship_set.subset(index_a)}
-                    graphs_b = {relationships[index].scene_graph_id for index in relationship_set.subset(index_b)}
-                    if graphs_a.isdisjoint(graphs_b):
-                        relationship_set.merge(index_a, index_b)
-                
-                for set_ in relationship_set.subsets():
-                    group = [relationships[index] for index in set_]
-                    primary = max(group, key=lambda relationship: relationship.confidence)
-                    endpoint_relationships.append(
-                        replace(
-                            primary,
-                            confidence=self._merge_confidences([relationship.confidence for relationship in group]),
-                            source=_join_sources(*(relationship.source for relationship in group)),
-                        )
-                    )
-    # ------------------------------------------------------------------
-    # No merging : Keep All Relationships
-    # ------------------------------------------------------------------
-            else:
-                endpoint_relationships.extend(relationships)
+        for _, relationships in sorted(
+            relationships_by_endpoints.items(), key=lambda item: tuple(map(str, item[0]))
+        ):
+            endpoint_relationships = [
+                self._merge_relationship_group(group) for group in group_relationships(relationships)
+            ]
 
             if not self.config.multi_graph:
                 endpoint_relationships = [
                     max(endpoint_relationships, key=lambda relationship: relationship.confidence)
                 ]
             merged_relationships.extend(endpoint_relationships)
-                
         return merged_relationships
-    
-    
+
+    @staticmethod
+    def _group_relationships_individually(
+        relationships: list[Relationship],
+    ) -> list[list[Relationship]]:
+        """Group each relationship individually, which means no merging occurs."""
+        return [[relationship] for relationship in relationships]
+
+    @staticmethod
+    def _group_relationships_exact(
+        relationships: list[Relationship],
+    ) -> list[list[Relationship]]:
+        """Group relationships by exact predicate match."""
+        groups: dict[str, list[Relationship]] = {}
+        for relationship in relationships:
+            groups.setdefault(relationship.predicate, []).append(relationship)
+        return list(groups.values())
+
+    def _group_relationships_wupalmer(
+        self, relationships: list[Relationship]
+    ) -> list[list[Relationship]]:
+        """Group relationships using the Wu-Palmer semantic similarity measure."""
+        candidates: list[tuple[float, int, int]] = []
+        for index, relationship in enumerate(relationships):
+            for other_index, other in enumerate(relationships[index + 1:], index + 1):
+                if relationship.scene_graph_id == other.scene_graph_id:
+                    continue
+                similarity = self._semantic_similarity(relationship, other, WordNetType.VERB)
+                if similarity >= self.config.relationship_semantic_threshold:
+                    candidates.append((similarity, index, other_index))
+
+        relationship_set = DisjointSet(range(len(relationships)))
+        for _, index_a, index_b in sorted(
+            candidates,
+            key=lambda candidate: (
+                candidate[0],
+                astuple(relationships[candidate[1]]),
+                astuple(relationships[candidate[2]]),
+            ),
+            reverse=True,
+        ):
+            graphs_a = {relationships[index].scene_graph_id for index in relationship_set.subset(index_a)}
+            graphs_b = {relationships[index].scene_graph_id for index in relationship_set.subset(index_b)}
+            if graphs_a.isdisjoint(graphs_b):
+                relationship_set.merge(index_a, index_b)
+
+        return [[relationships[index] for index in group] for group in relationship_set.subsets()]
+
+    def _merge_relationship_group(self, group: list[Relationship]) -> Relationship:
+        if len(group) == 1:
+            return group[0]
+        primary = max(group, key=lambda relationship: relationship.confidence)
+        return replace(
+            primary,
+            confidence=self._merge_confidences([relationship.confidence for relationship in group]),
+            source=_join_sources(*(relationship.source for relationship in group)),
+        )
+
     # ------------------------------------------------------------------
     # Object matching
     # ------------------------------------------------------------------

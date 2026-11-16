@@ -18,7 +18,6 @@ from EasySceneGraphFusion.cli.filter import process_folder
 from EasySceneGraphFusion.cli.fuse import main as fuse
 from EasySceneGraphFusion.cli.overlay import overlay
 from EasySceneGraphFusion.fusion import (
-    FusionConfig,
     Relationship,
     SceneGraph,
     SceneGraphFusion,
@@ -169,17 +168,18 @@ class CliCompatibilityTests(unittest.TestCase):
         self.assert_graph_integrity(graph)
         self.assertEqual(len(scene_graph_to_dict(graph)["relationships"]), 1)
 
-    def test_fusion_label_filter_preserves_graph_dictionaries(self):
+    def test_strict_standardisation_before_fusion_preserves_graph_dictionaries(self):
         graph = load_scene_graph_json(self.write_graph_path())
         standardiser = WuPalmerStandardiser()
-        standardiser.set_forced_synonym_maps({"man": "person", "bike": "bicycle"})
+        standardiser.set_vocabulary({"person"}, {"on"}, strict=True)
+        standardiser.set_forced_synonym_maps({"man": "person"}, {"above": "on"})
         standardiser.standardise(graph)
-        fusion = SceneGraphFusion(FusionConfig(label_set={"person"}))
 
-        merged = fusion.fuse([graph])
+        merged = SceneGraphFusion().merge_scene_graphs([graph])
 
         self.assertEqual([obj.label for obj in merged.objects.values()], ["person"])
         self.assertFalse(merged.relationships)
+        self.assert_graph_integrity(graph)
         self.assert_graph_integrity(merged)
 
     def write_graph_path(self):

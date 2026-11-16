@@ -45,7 +45,7 @@ def main(args):
             std.standardise(sg)
 
         # 3. Fuse into a single graph
-        merged: SceneGraph = fusion.fuse(scene_graphs)
+        merged: SceneGraph = fusion.merge_scene_graphs(scene_graphs)
 
         # 4. Export the result
         save_scene_graph_json(merged, Path(args.output) / filename)

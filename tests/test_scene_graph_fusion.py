@@ -1,11 +1,14 @@
 from copy import deepcopy
 from dataclasses import replace
 from itertools import permutations
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from EasySceneGraphFusion.base.classes import BoundingBox, Relationship, SceneGraph, SceneObject
 from EasySceneGraphFusion.fusion.fusion import FusionConfig, SceneGraphFusion
+from EasySceneGraphFusion.fusion.standardiser import WuPalmerStandardiser
 
 
 class SceneGraphFusionTests(unittest.TestCase):
@@ -31,11 +34,11 @@ class SceneGraphFusionTests(unittest.TestCase):
     def test_empty_and_single_graph_inputs(self):
         fusion = SceneGraphFusion()
         self.assertEqual(fusion.match([]), [])
-        self.assertFalse(fusion.fuse([]).objects)
-        self.assertFalse(fusion.fuse([]).relationships)
+        self.assertFalse(fusion.merge_scene_graphs([]).objects)
+        self.assertFalse(fusion.merge_scene_graphs([]).relationships)
         graph = self.make_graph(1)
         self.assertEqual(fusion.match([graph]), [])
-        self.assertEqual(len(fusion.fuse([graph]).objects), 2)
+        self.assertEqual(len(fusion.merge_scene_graphs([graph]).objects), 2)
 
     def test_matching_obeys_spatial_and_semantic_thresholds(self):
         cases = (
@@ -79,7 +82,7 @@ class SceneGraphFusionTests(unittest.TestCase):
         ]
         before = deepcopy(graphs)
 
-        merged = SceneGraphFusion().fuse(graphs)
+        merged = SceneGraphFusion().merge_scene_graphs(graphs)
 
         self.assertEqual(len(merged.objects), 2)
         self.assertEqual(merged.source, "source-1+source-2")
@@ -107,7 +110,7 @@ class SceneGraphFusionTests(unittest.TestCase):
     def test_inverse_confidence_combines_independent_evidence(self):
         graphs = [self.make_graph(1, confidence=0.6), self.make_graph(2, confidence=0.9)]
 
-        merged = SceneGraphFusion(FusionConfig(inverse_confidence_calculation=True)).fuse(graphs)
+        merged = SceneGraphFusion(FusionConfig(inverse_confidence_calculation=True)).merge_scene_graphs(graphs)
 
         for item in (*merged.objects.values(), *merged.relationships.values()):
             self.assertAlmostEqual(item.confidence, 0.96)
@@ -117,7 +120,7 @@ class SceneGraphFusionTests(unittest.TestCase):
         person = graphs[0].objects_by_label("person")[0]
         graphs[0].add_object(SceneObject("person", bbox=person.bbox, confidence=0.1))
 
-        merged = SceneGraphFusion().fuse(graphs)
+        merged = SceneGraphFusion().merge_scene_graphs(graphs)
 
         self.assertEqual(len(merged.objects), 3)
         self.assertEqual(len(merged.objects_by_label("person")), 2)
@@ -129,10 +132,10 @@ class SceneGraphFusionTests(unittest.TestCase):
             self.make_graph(3, offset=2, confidence=0.9),
         ]
         fusion = SceneGraphFusion()
-        expected = fusion.fuse(graphs)
+        expected = fusion.merge_scene_graphs(graphs)
         for ordered in permutations(graphs):
             with self.subTest(order=[graph.source for graph in ordered]):
-                actual = fusion.fuse(list(ordered))
+                actual = fusion.merge_scene_graphs(list(ordered))
                 self.assertEqual(actual.source, expected.source)
                 self.assertEqual(
                     {uid: replace(obj, scene_graph_id=None) for uid, obj in actual.objects.items()},
@@ -143,10 +146,18 @@ class SceneGraphFusionTests(unittest.TestCase):
                     {key: replace(rel, scene_graph_id=None) for key, rel in expected.relationships.items()},
                 )
 
-    def test_label_filter_removes_incident_relationships(self):
+    def test_strict_standardisation_before_fusion_removes_incident_relationships(self):
         graph = self.make_graph(1)
+        nlp = lambda text: [SimpleNamespace(lemma_=word) for word in text.split()]
+        with (
+            patch("EasySceneGraphFusion.fusion.standardiser.spacy.load", return_value=nlp),
+            patch("EasySceneGraphFusion.fusion.standardiser.wup_confidence", return_value=0.0),
+        ):
+            standardiser = WuPalmerStandardiser()
+            standardiser.set_vocabulary({"person"}, {"on"}, strict=True)
+            standardised = standardiser.standardise(deepcopy(graph))
 
-        merged = SceneGraphFusion(FusionConfig(label_set={"person"})).fuse([graph])
+        merged = SceneGraphFusion().merge_scene_graphs([standardised])
 
         self.assertEqual([obj.label for obj in merged.objects.values()], ["person"])
         self.assertFalse(merged.relationships)
@@ -158,37 +169,42 @@ class SceneGraphFusionTests(unittest.TestCase):
         second = self.make_graph(2, confidence=0.9)
         next(iter(first.relationships.values())).predicate = "on"
 
-        merged = SceneGraphFusion(FusionConfig(relationship_exact_merging=True)).fuse([first, second])
+        merged = SceneGraphFusion(FusionConfig(relationship_merge_mode="exact")).merge_scene_graphs(
+            [first, second]
+        )
 
         self.assertEqual(len(merged.relationships), 1)
         relationship = next(iter(merged.relationships.values()))
         self.assertEqual(relationship.predicate, "on")
         self.assertEqual(relationship.source, "source-1+source-2")
+        self.assertEqual(relationship.uid, next(iter(second.relationships)))
 
     def test_semantically_similar_relationships_merge_above_threshold(self):
         graphs = [
             self.make_graph(1, predicate="above", confidence=0.6),
             self.make_graph(2, confidence=0.9),
         ]
-        with patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=0.8):
-            merged = SceneGraphFusion(FusionConfig(relationship_semantic_threshold=0.8)).fuse(graphs)
+        for similarity, expected_count in ((0.79, 2), (0.8, 1)):
+            with self.subTest(similarity=similarity):
+                fusion = SceneGraphFusion(FusionConfig(
+                    relationship_merge_mode="wupalmer", relationship_semantic_threshold=0.8,
+                ))
+                with patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=similarity):
+                    merged = fusion.merge_scene_graphs(graphs)
 
-        self.assertEqual(len(merged.relationships), 1)
-        self.assertEqual(next(iter(merged.relationships.values())).source, "source-1+source-2")
+                self.assertEqual(len(merged.relationships), expected_count)
+                if expected_count == 1:
+                    self.assertEqual(next(iter(merged.relationships.values())).source, "source-1+source-2")
 
     def test_single_edge_mode_keeps_the_highest_confidence_relationship(self):
         graphs = [
             self.make_graph(1, predicate="above", confidence=0.9),
             self.make_graph(2, confidence=0.6),
         ]
-        configs = (
-            FusionConfig(relationship_wupalmer_merging=False, multi_graph=False),
-            FusionConfig(relationship_exact_merging=True, multi_graph=False),
-            FusionConfig(relationship_wupalmer_merging=True, multi_graph=False),
-        )
-        for config in configs:
-            with self.subTest(config=config):
-                merged = SceneGraphFusion(config).fuse(graphs)
+        for mode in ("none", "exact", "wupalmer"):
+            with self.subTest(mode=mode):
+                fusion = SceneGraphFusion(FusionConfig(relationship_merge_mode=mode, multi_graph=False))
+                merged = fusion.merge_scene_graphs(graphs)
 
                 self.assertEqual(len(merged.relationships), 1)
                 self.assertEqual(next(iter(merged.relationships.values())).predicate, "above")
@@ -200,10 +216,10 @@ class SceneGraphFusionTests(unittest.TestCase):
             self.make_graph(3, predicate="on", confidence=0.8),
         ]
         fusion = SceneGraphFusion(FusionConfig(
-            relationship_exact_merging=True, multi_graph=False, inverse_confidence_calculation=True,
+            relationship_merge_mode="exact", multi_graph=False, inverse_confidence_calculation=True,
         ))
 
-        merged = fusion.fuse(graphs)
+        merged = fusion.merge_scene_graphs(graphs)
 
         self.assertEqual(len(merged.relationships), 1)
         relationship = next(iter(merged.relationships.values()))
@@ -212,28 +228,72 @@ class SceneGraphFusionTests(unittest.TestCase):
 
     def test_multigraph_fusion_preserves_distinct_relationships(self):
         graphs = [self.make_graph(1, predicate="above"), self.make_graph(2, predicate="on")]
-        configs = (
-            FusionConfig(relationship_wupalmer_merging=False, multi_graph=True),
-            FusionConfig(relationship_exact_merging=True, multi_graph=True),
-            FusionConfig(relationship_wupalmer_merging=True, multi_graph=True),
-        )
-        for config in configs:
-            with self.subTest(config=config):
-                merged = SceneGraphFusion(config).fuse(graphs)
+        for mode in ("none", "exact", "wupalmer"):
+            with self.subTest(mode=mode):
+                fusion = SceneGraphFusion(FusionConfig(relationship_merge_mode=mode, multi_graph=True))
+                merged = fusion.merge_scene_graphs(graphs)
 
                 self.assertEqual(len(merged.relationships), 2)
                 self.assertEqual({rel.predicate for rel in merged.relationships.values()}, {"above", "on"})
 
     def test_no_merging_preserves_relationship_ids_even_for_identical_predicates(self):
-        graphs = [self.make_graph(1), self.make_graph(2)]
-        fusion = SceneGraphFusion(FusionConfig(relationship_wupalmer_merging=False))
+        graphs = [self.make_graph(1, confidence=0.1), self.make_graph(2)]
+        before = deepcopy(graphs)
+        fusion = SceneGraphFusion(FusionConfig(
+            relationship_merge_mode="none", inverse_confidence_calculation=True,
+        ))
 
-        merged = fusion.fuse(graphs)
+        merged = fusion.merge_scene_graphs(graphs)
 
         self.assertEqual(set(merged.relationships), {
             uid for graph in graphs for uid in graph.relationships
         })
         self.assertEqual(len(merged.relationships), 2)
+        for graph in graphs:
+            for uid, relationship in graph.relationships.items():
+                actual = merged.relationships[uid]
+                self.assertEqual(actual.predicate, relationship.predicate)
+                self.assertEqual(actual.confidence, relationship.confidence)
+                self.assertEqual(actual.source, relationship.source)
+        self.assertEqual(graphs, before)
+
+    def test_grouping_modes_differ_on_same_input_duplicates(self):
+        graph = self.make_graph(1)
+        relationship = next(iter(graph.relationships.values()))
+        graph.add_relationship(replace(relationship, uid=uuid4()))
+        before = deepcopy(graph)
+
+        for mode, expected_count in (("none", 2), ("exact", 1), ("wupalmer", 2)):
+            with self.subTest(mode=mode):
+                fusion = SceneGraphFusion(FusionConfig(relationship_merge_mode=mode))
+                merged = fusion.merge_scene_graphs([graph])
+
+                self.assertEqual(len(merged.relationships), expected_count)
+                self.assertEqual(graph, before)
+
+    def test_wupalmer_grouping_does_not_indirectly_merge_same_input_edges(self):
+        first = self.make_graph(1, predicate="above", confidence=0.6)
+        second = self.make_graph(2, predicate="on", confidence=0.9)
+        original = next(iter(first.relationships.values()))
+        first.add_relationship(Relationship(
+            original.subject_uid, "over", original.object_uid,
+            confidence=0.7, source=first.source,
+        ))
+        fusion = SceneGraphFusion(FusionConfig(relationship_merge_mode="wupalmer"))
+
+        with patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=1.0):
+            merged = fusion.merge_scene_graphs([first, second])
+
+        self.assertEqual(len(merged.relationships), 2)
+        self.assertCountEqual(
+            [rel.source for rel in merged.relationships.values()], ["source-1", "source-1+source-2"]
+        )
+
+    def test_unknown_relationship_merge_mode_is_rejected(self):
+        fusion = SceneGraphFusion(FusionConfig(relationship_merge_mode="wu-palmer"))
+
+        with self.assertRaisesRegex(ValueError, "Unknown relationship merge mode.*wu-palmer"):
+            fusion.merge_scene_graphs([self.make_graph(1)])
 
 if __name__ == "__main__":
     unittest.main()
