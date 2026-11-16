@@ -60,8 +60,8 @@ class CliCompatibilityTests(unittest.TestCase):
         for uid, obj in graph.objects.items():
             self.assertEqual(uid, obj.uid)
             self.assertEqual(obj.scene_graph_id, graph.scene_graph_id)
-        for endpoints, rel in graph.relationships.items():
-            self.assertEqual(endpoints, (rel.subject_uid, rel.object_uid))
+        for uid, rel in graph.relationships.items():
+            self.assertEqual(uid, rel.uid)
             self.assertIn(rel.subject_uid, graph.objects)
             self.assertIn(rel.object_uid, graph.objects)
             self.assertEqual(rel.scene_graph_id, graph.scene_graph_id)
@@ -71,7 +71,7 @@ class CliCompatibilityTests(unittest.TestCase):
         dog = graph.add_object(SceneObject("dogs"))
         cat = graph.add_object(SceneObject("cat"))
         unknown = graph.add_object(SceneObject("unknown"))
-        graph.add_relationship(Relationship(dog.uid, "beside", cat.uid))
+        relationship = graph.add_relationship(Relationship(dog.uid, "beside", cat.uid))
         graph.add_relationship(Relationship(cat.uid, "unknown", dog.uid))
         graph.add_relationship(Relationship(dog.uid, "near", unknown.uid))
         standardiser = WuPalmerStandardiser()
@@ -82,8 +82,8 @@ class CliCompatibilityTests(unittest.TestCase):
 
         self.assertEqual(set(graph.objects), {dog.uid, cat.uid})
         self.assertEqual(dog.label, "dog")
-        self.assertEqual(list(graph.relationships), [(dog.uid, cat.uid)])
-        relationship = graph.relationships[(dog.uid, cat.uid)]
+        self.assertEqual(list(graph.relationships), [relationship.uid])
+        self.assertIs(graph.relationships[relationship.uid], relationship)
         self.assertEqual(relationship.predicate, "near")
         self.assert_graph_integrity(graph)
 

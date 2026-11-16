@@ -86,14 +86,14 @@ class Standardiser(ABC):
         for uid in objects_to_remove:
             graph.remove(uid)
         relationships_to_remove = []
-        for key, rel in list(graph.relationships.items()):
+        for uid, rel in list(graph.relationships.items()):
             new_predicate = self.canonicalise_predicate(rel.predicate)
             if new_predicate is None:
-                relationships_to_remove.append(key)
+                relationships_to_remove.append(uid)
             else:
                 rel.predicate = new_predicate
-        for key in relationships_to_remove:
-            graph.remove_relationship(key[0], key[1])
+        for uid in relationships_to_remove:
+            graph.remove_relationship(uid)
                 
         return graph
     

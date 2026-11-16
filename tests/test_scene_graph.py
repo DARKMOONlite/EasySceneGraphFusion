@@ -1,8 +1,11 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
 from EasySceneGraphFusion.base.classes import Relationship, SceneGraph, SceneObject
+from EasySceneGraphFusion.base.io import load_scene_graph_json, save_scene_graph_json, scene_graph_to_dict
 
 
 class SceneGraphTests(unittest.TestCase):
@@ -27,11 +30,35 @@ class SceneGraphTests(unittest.TestCase):
         graph = SceneGraph(
             "other-frame",
             objects={self.dog.uid: self.dog, self.cat.uid: self.cat},
-            relationships={(self.dog.uid, self.cat.uid): self.forward},
+            relationships={self.forward.uid: self.forward},
         )
 
         self.assertEqual(self.dog.scene_graph_id, graph.scene_graph_id)
         self.assertEqual(self.forward.scene_graph_id, graph.scene_graph_id)
+
+    def test_relationship_uuids_preserve_parallel_edges_with_identical_predicates(self):
+        duplicate = self.graph.add_relationship(
+            Relationship(self.dog.uid, "near", self.cat.uid)
+        )
+
+        self.assertEqual(len(self.graph.relationships), 4)
+        self.assertIs(self.graph.relationships[self.forward.uid], self.forward)
+        self.assertIs(self.graph.relationships[duplicate.uid], duplicate)
+
+    def test_parallel_edges_survive_json_round_trip_without_changing_the_schema(self):
+        self.graph.add_relationship(Relationship(self.dog.uid, "above", self.cat.uid))
+        self.graph.add_relationship(Relationship(self.dog.uid, "near", self.cat.uid))
+        expected = scene_graph_to_dict(self.graph)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "graph.json"
+            save_scene_graph_json(self.graph, path)
+            loaded = load_scene_graph_json(path)
+
+        self.assertEqual(len(loaded.relationships), 5)
+        self.assertEqual(scene_graph_to_dict(loaded), expected)
+        for uid, rel in loaded.relationships.items():
+            self.assertEqual(uid, rel.uid)
+            self.assertEqual(rel.scene_graph_id, loaded.scene_graph_id)
 
     def test_lookups_use_current_labels_and_both_relationship_directions(self):
         self.assertIs(self.graph.object_by_uid(self.dog.uid), self.dog)
@@ -50,28 +77,40 @@ class SceneGraphTests(unittest.TestCase):
         self.assertEqual(list(self.graph.relationships.values()), [self.unrelated])
 
     def test_removing_relationship_between_two_objects_keeps_unrelated_edges(self):
-        self.graph.remove_relationship(self.dog.uid, self.cat.uid)
-        self.graph.remove_relationship(self.cat.uid, self.dog.uid)
-        
+        self.graph.add_relationship(Relationship(self.dog.uid, "above", self.cat.uid))
+        self.graph.remove_relationships_between(self.dog.uid, self.cat.uid, bidirectional=True)
+
         self.assertEqual(list(self.graph.relationships.values()), [self.unrelated])
         self.assertEqual(len(self.graph.objects), 3)
-    def test_removing_relationship_by_key_removes_correct_edge(self):
-        self.graph.remove_relationship_by_key((self.dog.uid, self.cat.uid))
 
-        self.assertNotIn((self.dog.uid, self.cat.uid), self.graph.relationships)
-        self.assertIn((self.cat.uid, self.dog.uid), self.graph.relationships)
+    def test_removing_relationship_by_uuid_keeps_parallel_and_reverse_edges(self):
+        parallel = self.graph.add_relationship(Relationship(self.dog.uid, "above", self.cat.uid))
+
+        self.graph.remove_relationship(self.forward.uid)
+        self.graph.remove_relationship(uuid4())
+
+        self.assertNotIn(self.forward.uid, self.graph.relationships)
+        self.assertIs(self.graph.relationships[parallel.uid], parallel)
+        self.assertIs(self.graph.relationships[self.reverse.uid], self.reverse)
+        self.assertIs(self.graph.relationships[self.unrelated.uid], self.unrelated)
+
     def test_removing_multiple_relationships_with_object_uuid(self):
+        parallel = self.graph.add_relationship(Relationship(self.dog.uid, "above", self.cat.uid))
         self.graph.remove(self.dog.uid)
 
-        self.assertNotIn((self.dog.uid, self.cat.uid), self.graph.relationships)
-        self.assertNotIn((self.cat.uid, self.dog.uid), self.graph.relationships)
-        self.assertIn((self.cat.uid, self.other_dog.uid), self.graph.relationships)
-    def test_removing_relationship_by_endpoint_key_keeps_reverse_edge(self):
-        self.graph.remove_relationship(self.dog.uid, self.cat.uid)
+        self.assertNotIn(self.forward.uid, self.graph.relationships)
+        self.assertNotIn(self.reverse.uid, self.graph.relationships)
+        self.assertNotIn(parallel.uid, self.graph.relationships)
+        self.assertIn(self.unrelated.uid, self.graph.relationships)
 
-        self.assertNotIn((self.dog.uid, self.cat.uid), self.graph.relationships)
-        self.assertIs(self.graph.relationships[(self.cat.uid, self.dog.uid)], self.reverse)
-        self.assertIs(self.graph.relationships[(self.cat.uid, self.other_dog.uid)], self.unrelated)
+    def test_removing_relationships_by_endpoints_keeps_reverse_edges(self):
+        parallel = self.graph.add_relationship(Relationship(self.dog.uid, "above", self.cat.uid))
+        self.graph.remove_relationships_between(self.dog.uid, self.cat.uid)
+
+        self.assertNotIn(self.forward.uid, self.graph.relationships)
+        self.assertNotIn(parallel.uid, self.graph.relationships)
+        self.assertIs(self.graph.relationships[self.reverse.uid], self.reverse)
+        self.assertIs(self.graph.relationships[self.unrelated.uid], self.unrelated)
 
     def test_summary_sorts_and_deduplicates_labels_and_predicates(self):
         self.assertEqual(self.graph.to_dict(), {
@@ -101,12 +140,22 @@ class SceneGraphTests(unittest.TestCase):
         self.assertEqual(filtered.image_id, self.graph.image_id)
         self.assertEqual(filtered.source, self.graph.source)
         self.assertEqual(set(filtered.objects), {self.dog.uid, self.cat.uid})
-        self.assertEqual(list(filtered.relationships), [(self.dog.uid, self.cat.uid)])
+        self.assertEqual(list(filtered.relationships), [self.forward.uid])
         self.assertEqual(len(self.graph.objects), 3)
         self.assertEqual(len(self.graph.relationships), 3)
 
+    def test_confidence_filter_removes_only_the_low_confidence_parallel_edge(self):
+        low_confidence = self.graph.add_relationship(
+            Relationship(self.dog.uid, "near", self.cat.uid, confidence=0.1)
+        )
+
+        filtered = self.graph.filter_by_confidence(0.8)
+
+        self.assertEqual(list(filtered.relationships), [self.forward.uid])
+        self.assertIn(low_confidence.uid, self.graph.relationships)
+
     def test_visualisation_uses_current_labels_and_predicates(self):
-        self.graph.relationships = {(self.dog.uid, self.cat.uid): self.forward}
+        self.graph.relationships = {self.forward.uid: self.forward}
         self.dog.label = "hound"
         self.forward.predicate = "on"
         with patch.object(self.graph, "_draw_network") as draw:

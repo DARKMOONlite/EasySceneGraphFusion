@@ -61,7 +61,8 @@ class FusionConfig:
     similar enough to be merged. If ``False``, it takes the highest confidence relationship."""
     
     multi_graph:bool = True
-    """ allows for multiple edges between the same subject and object, with different predicates. If ``False``, only one edge is kept between any two nodes, taking the highest confidence relationship."""
+    """Keep parallel edges after relationship merging. If ``False``, keep only
+    the highest-confidence merged relationship for each directed object pair."""
     
     label_set: set[str] | None = None
     """Optional set of allowed canonical labels. If provided, the merged scene_graph will only contain objects whose canonical label is in this set. This can be used to enforce a consistent label space across sources."""
@@ -259,6 +260,7 @@ class SceneGraphFusion:
         merged_relationships: list[Relationship] = []
         
         for (subject_uid, object_uid), relationships in sorted(relationships_by_endpoints.items(), key=lambda item: tuple(map(str, item[0])), ):
+            endpoint_relationships: list[Relationship] = []
     # ------------------------------------------------------------------
     # Exact Merging : merge relationships only if their canonical predicates match
     # ------------------------------------------------------------------
@@ -269,7 +271,7 @@ class SceneGraphFusion:
                     exact_groups.setdefault(relationship.predicate, []).append(relationship)
                 for group in exact_groups.values():
                     primary = max(group, key=lambda relationship: relationship.confidence)
-                    merged_relationships.append(
+                    endpoint_relationships.append(
                         replace(
                             primary,
                             confidence=self._merge_confidences([relationship.confidence for relationship in group]),
@@ -302,7 +304,7 @@ class SceneGraphFusion:
                 for set_ in relationship_set.subsets():
                     group = [relationships[index] for index in set_]
                     primary = max(group, key=lambda relationship: relationship.confidence)
-                    merged_relationships.append(
+                    endpoint_relationships.append(
                         replace(
                             primary,
                             confidence=self._merge_confidences([relationship.confidence for relationship in group]),
@@ -312,15 +314,14 @@ class SceneGraphFusion:
     # ------------------------------------------------------------------
     # No merging : Keep All Relationships
     # ------------------------------------------------------------------
-            elif self.config.multi_graph:
-                merged_relationships.extend(relationship for relationship in relationships)
             else:
-    # ------------------------------------------------------------------
-    # Single Edge No Merging : Keep Highest Confidence Relationship
-    # ------------------------------------------------------------------
-                # only keep the highest confidence relationship between any two nodes
-                merged_relationships.append(max(relationships, key=lambda item: item.confidence))
-                
+                endpoint_relationships.extend(relationships)
+
+            if not self.config.multi_graph:
+                endpoint_relationships = [
+                    max(endpoint_relationships, key=lambda relationship: relationship.confidence)
+                ]
+            merged_relationships.extend(endpoint_relationships)
                 
         return merged_relationships
     

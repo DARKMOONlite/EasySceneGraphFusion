@@ -95,8 +95,10 @@ class SceneGraphFusionTests(unittest.TestCase):
         person = merged.objects_by_label("person")[0]
         car = merged.objects_by_label("car")[0]
         self.assertEqual(person.attributes, ["source-1", "source-2", "visible"])
-        self.assertEqual(list(merged.relationships), [(person.uid, car.uid)])
-        relationship = merged.relationships[(person.uid, car.uid)]
+        relationship_uid = next(iter(graphs[1].relationships))
+        self.assertEqual(list(merged.relationships), [relationship_uid])
+        relationship = merged.relationships[relationship_uid]
+        self.assertEqual((relationship.subject_uid, relationship.object_uid), (person.uid, car.uid))
         self.assertEqual(relationship.source, merged.source)
         self.assertEqual(relationship.confidence, 0.9)
         self.assertEqual(relationship.scene_graph_id, merged.scene_graph_id)
@@ -179,26 +181,59 @@ class SceneGraphFusionTests(unittest.TestCase):
             self.make_graph(1, predicate="above", confidence=0.9),
             self.make_graph(2, confidence=0.6),
         ]
+        configs = (
+            FusionConfig(relationship_wupalmer_merging=False, multi_graph=False),
+            FusionConfig(relationship_exact_merging=True, multi_graph=False),
+            FusionConfig(relationship_wupalmer_merging=True, multi_graph=False),
+        )
+        for config in configs:
+            with self.subTest(config=config):
+                merged = SceneGraphFusion(config).fuse(graphs)
+
+                self.assertEqual(len(merged.relationships), 1)
+                self.assertEqual(next(iter(merged.relationships.values())).predicate, "above")
+
+    def test_single_edge_mode_selects_after_combining_relationship_confidences(self):
+        graphs = [
+            self.make_graph(1, predicate="above", confidence=0.6),
+            self.make_graph(2, predicate="above", confidence=0.6),
+            self.make_graph(3, predicate="on", confidence=0.8),
+        ]
         fusion = SceneGraphFusion(FusionConfig(
-            relationship_exact_merging=False, relationship_wupalmer_merging=False, multi_graph=False,
+            relationship_exact_merging=True, multi_graph=False, inverse_confidence_calculation=True,
         ))
 
         merged = fusion.fuse(graphs)
 
         self.assertEqual(len(merged.relationships), 1)
-        self.assertEqual(next(iter(merged.relationships.values())).predicate, "above")
+        relationship = next(iter(merged.relationships.values()))
+        self.assertEqual(relationship.predicate, "above")
+        self.assertAlmostEqual(relationship.confidence, 0.84)
 
     def test_multigraph_fusion_preserves_distinct_relationships(self):
         graphs = [self.make_graph(1, predicate="above"), self.make_graph(2, predicate="on")]
-        fusion = SceneGraphFusion(FusionConfig(
-            relationship_exact_merging=False, relationship_wupalmer_merging=False, multi_graph=True,
-        ))
+        configs = (
+            FusionConfig(relationship_wupalmer_merging=False, multi_graph=True),
+            FusionConfig(relationship_exact_merging=True, multi_graph=True),
+            FusionConfig(relationship_wupalmer_merging=True, multi_graph=True),
+        )
+        for config in configs:
+            with self.subTest(config=config):
+                merged = SceneGraphFusion(config).fuse(graphs)
+
+                self.assertEqual(len(merged.relationships), 2)
+                self.assertEqual({rel.predicate for rel in merged.relationships.values()}, {"above", "on"})
+
+    def test_no_merging_preserves_relationship_ids_even_for_identical_predicates(self):
+        graphs = [self.make_graph(1), self.make_graph(2)]
+        fusion = SceneGraphFusion(FusionConfig(relationship_wupalmer_merging=False))
 
         merged = fusion.fuse(graphs)
 
-        self.assertEqual({rel.predicate for rel in merged.relationships.values()}, {"above", "on"})
-
-
+        self.assertEqual(set(merged.relationships), {
+            uid for graph in graphs for uid in graph.relationships
+        })
+        self.assertEqual(len(merged.relationships), 2)
 
 if __name__ == "__main__":
     unittest.main()

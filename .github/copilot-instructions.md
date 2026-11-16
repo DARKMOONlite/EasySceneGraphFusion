@@ -31,7 +31,8 @@
 ## Project conventions
 
 - Use the classes re-exported by `scene_graph_project.fusion` for shared fusion code. Source-format adapters belong in `fusion/io.py` and must convert to the canonical models rather than pass raw dictionaries downstream.
-- Construct graph contents through `SceneGraph.add_object()` and `SceneGraph.add_relationship()` so each item receives the owning `scene_graph_id`. Relationships refer to objects by UUID, not position or serialized JSON IDs.
+- Construct graph contents through `SceneGraph.add_object()` and `SceneGraph.add_relationship()` so each item receives the owning `scene_graph_id`. Both collections are keyed by each item's UUID; relationships refer to objects by UUID, not position or serialized JSON IDs.
+- Remove one edge with `SceneGraph.remove_relationship(relationship.uid)`. Use `remove_relationships_between(subject_uid, object_uid, bidirectional=False)` to remove all edges between endpoints. Relationship UUIDs are internal and are regenerated when loading JSON.
 - `SceneObject` labels and `Relationship` predicates are normalized to stripped lowercase at construction. Standardisation updates the single object `label` and relationship `predicate` in place; their raw values are not retained. Call standardisation before any matching or blacklist operation.
 - Generic scene-graph JSON serializes object UUIDs to sequential string IDs. When loading, relationship `subject`/`object` (or `subject_id`/`object_id`) must reference those input IDs; do not assume serialized IDs remain stable across a load/save cycle.
 - Keep fusion deterministic: file collection is sorted, candidate ties use model fields, source names are deduplicated and sorted, and merged object attributes are sorted. Avoid unordered iteration when producing persisted results.

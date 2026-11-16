@@ -70,14 +70,29 @@ class StandardiserTests(unittest.TestCase):
         dog = graph.add_object(SceneObject("dogs"))
         cat = graph.add_object(SceneObject("cat"))
         relationship = graph.add_relationship(Relationship(dog.uid, "standing", cat.uid))
+        relationship_uid = relationship.uid
 
         result = self.standardiser.standardise(graph)
 
         self.assertIs(result, graph)
         self.assertIs(graph.objects[dog.uid], dog)
         self.assertEqual(dog.label, "dog")
-        self.assertIs(graph.relationships[(dog.uid, cat.uid)], relationship)
+        self.assertIs(graph.relationships[relationship_uid], relationship)
+        self.assertEqual(relationship.uid, relationship_uid)
         self.assertEqual(relationship.predicate, "stand")
+
+    def test_standardisation_keeps_distinct_relationship_ids_when_predicates_converge(self):
+        graph = SceneGraph("frame")
+        dog = graph.add_object(SceneObject("dog"))
+        cat = graph.add_object(SceneObject("cat"))
+        near = graph.add_relationship(Relationship(dog.uid, "near", cat.uid))
+        beside = graph.add_relationship(Relationship(dog.uid, "beside", cat.uid))
+        self.standardiser.set_forced_synonym_maps(forced_pred_syn_map={"beside": "near"})
+
+        self.standardiser.standardise(graph)
+
+        self.assertEqual(set(graph.relationships), {near.uid, beside.uid})
+        self.assertEqual([rel.predicate for rel in graph.relationships.values()], ["near", "near"])
 
     def test_standardised_predicate_is_used_in_summary_export_and_blacklist(self):
         graph = SceneGraph("frame")
@@ -111,8 +126,8 @@ class StandardiserTests(unittest.TestCase):
         graph = SceneGraph("frame")
         dog = graph.add_object(SceneObject("dog"))
         cat = graph.add_object(SceneObject("cat"))
+        retained = graph.add_relationship(Relationship(dog.uid, "near", cat.uid))
         graph.add_relationship(Relationship(dog.uid, "unknown", cat.uid))
-        retained = graph.add_relationship(Relationship(cat.uid, "near", dog.uid))
         self.standardiser.set_vocabulary({"dog", "cat"}, {"near"}, strict=True)
 
         self.standardiser.standardise(graph)

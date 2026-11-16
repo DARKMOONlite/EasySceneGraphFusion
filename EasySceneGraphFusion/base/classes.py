@@ -133,6 +133,7 @@ class Relationship:
         confidence: Confidence from the source model.
         source: Name of the source that produced this relationship.
         scene_graph_id: Unique identifier of the scene graph this relationship belongs to. is set when added to a graph
+        uid: Stable unique identifier, independent of endpoints and predicate.
     """
 
     subject_uid: uuid.UUID
@@ -141,6 +142,7 @@ class Relationship:
     confidence: float = 1.0
     source: str = ""
     scene_graph_id: uuid.UUID|None = None 
+    uid: uuid.UUID = field(default_factory=uuid.uuid4)
 
     def __post_init__(self):
         self.predicate = self.predicate.strip().lower()
@@ -160,13 +162,13 @@ class SceneGraph:
         image_id: Identifier for the image (e.g. file name, COCO id).
         source: Name of the originating detector / dataset.
         objects: All detected objects.
-        relationships: All detected relationships (edges).
+        relationships: All detected relationships, keyed by their own UUIDs.
     """
 
     image_id: str
     source: str = ""
     objects: dict[uuid.UUID, SceneObject] = field(default_factory=dict)
-    relationships: dict[tuple[uuid.UUID, uuid.UUID], Relationship] = field(default_factory=dict)
+    relationships: dict[uuid.UUID, Relationship] = field(default_factory=dict)
     scene_graph_id:uuid.UUID = field(default_factory=uuid.uuid4)
 
     # --- convenience look-ups ---
@@ -200,27 +202,37 @@ class SceneGraph:
     def add_relationship(self, rel: Relationship) -> Relationship:
         """Append a relationship and return it."""
         rel.scene_graph_id = self.scene_graph_id
-        self.relationships[(rel.subject_uid, rel.object_uid)] = rel
+        self.relationships[rel.uid] = rel
         return rel
 
     def remove(self, uid: uuid.UUID) -> None:
         """Remove an object and its incident relationships by UID."""
         self.objects.pop(uid, None)
-        self.remove_relationship(uid) # removes all relationships between uid and anything else
+        self.remove_relationships_for(uid)
 
-    def remove_relationship(self, uid1: uuid.UUID,uid2: uuid.UUID=None,bidirectional: bool=False) -> None:
-        """Remove a relationship by UID.If *uid2* is None, remove all relationships involving *uid1*. otherwise, remove the specific relationship between *uid1* and *uid2*."""
-        if uid2 is None:
-            self.relationships = {k: v for k, v in self.relationships.items()
-                                if v.subject_uid != uid1 and v.object_uid != uid1}
-        else:
-            self.relationships = {k: v for k, v in self.relationships.items()
-                                if not ((v.subject_uid == uid1 and v.object_uid == uid2)
-                                    or (bidirectional and
-                                        v.subject_uid == uid2 and v.object_uid == uid1))}
-    def remove_relationship_by_key(self, key: tuple[uuid.UUID, uuid.UUID], bidirectional: bool=False) -> None:
-        """Remove a relationship by its endpoint key."""
-        self.remove_relationship(key[0], key[1], bidirectional=bidirectional)
+    
+    def remove_relationship(self, uid: uuid.UUID) -> None:
+        """Remove one relationship by its own UUID."""
+        self.relationships.pop(uid, None)
+        
+    def remove_relationships_for(self, uid: uuid.UUID) -> None:
+        """Remove all relationships incident to the given object UID."""
+        self.relationships = {
+            rel_uid: rel for rel_uid, rel in self.relationships.items()
+            if rel.subject_uid != uid and rel.object_uid != uid
+        }
+    def remove_relationships_between(
+        self, subject_uid: uuid.UUID, object_uid: uuid.UUID, bidirectional: bool = False
+    ) -> None:
+        """Remove all edges for a directed pair, optionally in both directions."""
+        self.relationships = {
+            uid: rel for uid, rel in self.relationships.items()
+            if not (
+                (rel.subject_uid == subject_uid and rel.object_uid == object_uid)
+                or (bidirectional and rel.subject_uid == object_uid and rel.object_uid == subject_uid)
+            )
+        }
+
     def to_dict(self) -> dict:
         """Return a compact summary of the graph contents."""
         return {
@@ -297,9 +309,9 @@ class SceneGraph:
         for uid in objects_to_remove:
             graph.remove(uid)
             
-        relationships_to_remove = [key for key, rel in self.relationships.items() if rel.confidence < threshold]
-        for key in relationships_to_remove:
-            graph.remove_relationship(key[0], key[1])
+        relationships_to_remove = [uid for uid, rel in self.relationships.items() if rel.confidence < threshold]
+        for uid in relationships_to_remove:
+            graph.remove_relationship(uid)
 
         return graph
 
