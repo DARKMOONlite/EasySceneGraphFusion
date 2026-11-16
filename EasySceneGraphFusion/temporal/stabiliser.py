@@ -36,36 +36,36 @@ class TemporalStabaliser:
 
     """
 
-    def __init__(self):
-        self.tracker: BaseTracker | None = create_tracker("botsort", reid_weights="clip_vehicleid.pt")
+    def __init__(self,mot_algorithm: str = "botsort"):
+        self.tracker: BaseTracker | None = create_tracker(mot_algorithm, reid_weights="clip_vehicleid.pt")
         pass
 
-    def stabalise(self, graphs: list[SceneGraph]) -> TemporalSceneGraph:
-        """Stabalise the given list of scene graphs and return the stabalised graphs."""
-        # entity_tracked_graphs = self.entity_tracking(graphs)
-        return TemporalSceneGraph(graphs=graphs)
+    # def stabalise(self, graphs: list[SceneGraph]) -> TemporalSceneGraph:
+    #     """Stabalise the given list of scene graphs and return the stabalised graphs."""
+    #     # entity_tracked_graphs = self.entity_tracking(graphs)
+    #     return TemporalSceneGraph(graphs=graphs)
     
 
     
-    def entity_tracking(self, ordered_graphs: list[SceneGraph], max_skip: int = 2) -> list[SceneGraph]:
-        """Track entities across frames and assign consistent IDs to the same entity."""
-        if not ordered_graphs:
-            return []
+    # def entity_tracking(self, ordered_graphs: list[SceneGraph], max_skip: int = 2) -> list[SceneGraph]:
+    #     """Track entities across frames and assign consistent IDs to the same entity."""
+    #     if not ordered_graphs:
+    #         return []
 
-        tracked_graphs = deepcopy(ordered_graphs)
-        print(
-            "[entity_tracking] starting | "
-            f"frames={len(tracked_graphs)}, "
-            f"objects={sum(len(g.objects) for g in tracked_graphs)}, "
-            f"relationships={sum(len(g.relationships) for g in tracked_graphs)}"
-        )
-        nf = NetworkFlow()
-        _mcf, _node_ids, filtered_tracks = nf.m_cost_flow(tracked_graphs)
-        aligned_scene_graphs = self.align_scene_graph_ids(filtered_tracks, tracked_graphs)
-        nf.visualise(_mcf,_node_ids)
+    #     tracked_graphs = deepcopy(ordered_graphs)
+    #     print(
+    #         "[entity_tracking] starting | "
+    #         f"frames={len(tracked_graphs)}, "
+    #         f"objects={sum(len(g.objects) for g in tracked_graphs)}, "
+    #         f"relationships={sum(len(g.relationships) for g in tracked_graphs)}"
+    #     )
+    #     nf = NetworkFlow()
+    #     _mcf, _node_ids, filtered_tracks = nf.m_cost_flow(tracked_graphs)
+    #     aligned_scene_graphs = self.align_scene_graph_ids(filtered_tracks, tracked_graphs)
+    #     nf.visualise(_mcf,_node_ids)
 
 
-        return aligned_scene_graphs
+    #     return aligned_scene_graphs
     
     def mot_tracking(self, graphs: list[SceneGraph], images: list[np.ndarray], visualise: bool = False) -> TemporalSceneGraph:
         """Use a multi-object tracking approach to track entities across frames."""
@@ -78,11 +78,14 @@ class TemporalStabaliser:
             
 
         tracked_graphs = deepcopy(graphs)
-        label_to_class_id: dict[str, int] = {}
-        track_to_nodes: dict[int, list[NodeID]] = defaultdict(list)
-        tracker_images: list[np.ndarray] = []
+        label_to_class_id: dict[str, int] = {} # Mapping from object label to class ID for the tracker
+        track_to_nodes: dict[int, list[NodeID]] = defaultdict(list) # Mapping from tracker ID to list of NodeIDs in the scene graphs
+        if visualise:
+            tracker_images: list[np.ndarray] = [] # Store images with tracker visualisation for later display
+
         for graph_idx, (scene, image) in enumerate(zip(tracked_graphs, images)):
-            detections = np.zeros((len(scene.objects), 6), dtype=np.float32)
+            detections = np.zeros((len(scene.objects), 6), dtype=np.float32) # Each row: [x_min, y_min, x_max, y_max, confidence, class_id]
+            
             for idx, obj in enumerate(scene.objects.values()):
                 if isinstance(obj.bbox, BoundingBox):
                     class_id = label_to_class_id.setdefault(obj.label, len(label_to_class_id))
@@ -95,11 +98,15 @@ class TemporalStabaliser:
                         class_id,
                     ]
                 else:
-                    detections[idx, 4] = obj.confidence
+                    detections[idx, 4] = obj.confidence 
 
-            tracks = self.tracker.update(detections, image)
-            tracker_images.append(self.tracker.plot_results(image,show_trajectories=True) )
-            for track in tracks:
+            tracks = self.tracker.update(detections, image) # Update the tracker with current frame detections and image
+            
+
+            if visualise:
+                tracker_images.append(self.tracker.plot_results(image,show_trajectories=True) )
+                
+            for track in tracks: # Iterate over each track returned by the tracker
                 det_idx = int(track[7])
                 if det_idx < 0 or det_idx >= len(scene.objects):
                     continue
@@ -109,8 +116,9 @@ class TemporalStabaliser:
             for image in tracker_images:
                 cv2.imshow("BoxMot",image)
                 cv2.waitKey(0)
-
-        
+            cv2.destroyAllWindows()   
+            
+            
         temporal_graph = TemporalSceneGraph(graphs=tracked_graphs)
         for nodes in track_to_nodes.values():
             unique_nodes: list[NodeID] = list(dict.fromkeys(nodes))
@@ -128,36 +136,36 @@ class TemporalStabaliser:
         return temporal_graph
 
     
-    def align_scene_graph_ids(self, tracks: list[list[NodeID]], graphs: list[SceneGraph]) -> list[SceneGraph]:
-        """Assign a persistent UUID per track and remap relationship UIDs accordingly."""
-        node_to_track_uid: dict[NodeID, UUID] = {}
-        for track in tracks:
-            track_uid = uuid4()
-            for node_id in track:
-                node_to_track_uid[node_id] = track_uid
+    # def align_scene_graph_ids(self, tracks: list[list[NodeID]], graphs: list[SceneGraph]) -> list[SceneGraph]:
+    #     """Assign a persistent UUID per track and remap relationship UIDs accordingly."""
+    #     node_to_track_uid: dict[NodeID, UUID] = {}
+    #     for track in tracks:
+    #         track_uid = uuid4()
+    #         for node_id in track:
+    #             node_to_track_uid[node_id] = track_uid
 
-        # Per-frame mapping from old object UID -> new tracked UID.
-        frame_uid_remaps: list[dict[UUID, UUID]] = []
-        for graph_idx, graph in enumerate(graphs):
-            uid_remap: dict[UUID, UUID] = {}
-            for obj_idx, obj in enumerate(graph.objects):
-                node_id = NodeID(graph_idx, obj_idx)
-                old_uid = obj.uid
-                new_uid = node_to_track_uid.get(node_id, uuid4())
-                obj.uid = new_uid
-                uid_remap[old_uid] = new_uid
-            frame_uid_remaps.append(uid_remap)
+    #     # Per-frame mapping from old object UID -> new tracked UID.
+    #     frame_uid_remaps: list[dict[UUID, UUID]] = []
+    #     for graph_idx, graph in enumerate(graphs):
+    #         uid_remap: dict[UUID, UUID] = {}
+    #         for obj_idx, obj in enumerate(graph.objects):
+    #             node_id = NodeID(graph_idx, obj_idx)
+    #             old_uid = obj.uid
+    #             new_uid = node_to_track_uid.get(node_id, uuid4())
+    #             obj.uid = new_uid
+    #             uid_remap[old_uid] = new_uid
+    #         frame_uid_remaps.append(uid_remap)
 
-        for graph_idx, graph in enumerate(graphs):
-            uid_remap = frame_uid_remaps[graph_idx]
-            for rel in graph.relationships:
-                if rel.subject_uid in uid_remap:
-                    rel.subject_uid = uid_remap[rel.subject_uid]
-                if rel.object_uid in uid_remap:
-                    rel.object_uid = uid_remap[rel.object_uid]
+    #     for graph_idx, graph in enumerate(graphs):
+    #         uid_remap = frame_uid_remaps[graph_idx]
+    #         for rel in graph.relationships:
+    #             if rel.subject_uid in uid_remap:
+    #                 rel.subject_uid = uid_remap[rel.subject_uid]
+    #             if rel.object_uid in uid_remap:
+    #                 rel.object_uid = uid_remap[rel.object_uid]
 
-        return graphs
+    #     return graphs
     
-    def reduce_noise(self, graphs: list[SceneGraph]) -> list[SceneGraph]:
-        """Reduce noise or flickering relationships between frames."""
-        return graphs
+    # def reduce_noise(self, graphs: list[SceneGraph]) -> list[SceneGraph]:
+    #     """Reduce noise or flickering relationships between frames."""
+    #     return graphs
