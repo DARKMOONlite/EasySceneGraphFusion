@@ -11,7 +11,8 @@ from EasySceneGraphFusion.fusion import (
     load_scene_graphs_json,
     save_scene_graph_json,
 )
-from EasySceneGraphFusion.fusion.io import collect_scene_graph_files
+from EasySceneGraphFusion.base.io import collect_scene_graph_files
+from EasySceneGraphFusion.fusion.blacklist import blacklist_scene_graph
 from EasySceneGraphFusion.fusion.wordnet import install_wordnet
 from EasySceneGraphFusion.cli.defaults import OBJECT_BLACKLIST, RELATIONSHIP_BLACKLIST, _DEFAULT_OBJECT_SYNONYMS, _DEFAULT_PREDICATE_SYNONYMS
 from tqdm import tqdm
@@ -19,10 +20,15 @@ from tqdm import tqdm
 
 
 
-def filter_scene_graph(graph: SceneGraph, standardiser: Standardiser) -> SceneGraph:
+def filter_scene_graph(
+    graph: SceneGraph,
+    standardiser: Standardiser,
+    blacklist: set[str] | None = None,
+    relationship_blacklist: set[str] | None = None,
+) -> SceneGraph:
     """Standardise *graph* and remove blacklisted objects in-place."""
     standardiser.standardise(graph)
-    return standardiser.blacklist(graph)
+    return blacklist_scene_graph(graph, blacklist, relationship_blacklist)
 
 
 def output_paths_for(
@@ -44,7 +50,10 @@ def output_paths_for(
 
 def process_folder(input_root: Path, output_root: Path, blacklist: set[str], relationship_blacklist: set[str]) -> int:
     """Process all JSON files under *input_root* and write filtered graphs to *output_root*."""
-    standardiser = Standardiser(blacklist=blacklist, relationship_blacklist=relationship_blacklist, object_syn_map=_DEFAULT_OBJECT_SYNONYMS, predicate_syn_map=_DEFAULT_PREDICATE_SYNONYMS)
+    standardiser = Standardiser()
+    standardiser.set_forced_synonym_maps(
+        _DEFAULT_OBJECT_SYNONYMS.copy(), _DEFAULT_PREDICATE_SYNONYMS.copy()
+    )
     processed_graphs = 0
 
     for input_path in tqdm(collect_scene_graph_files(input_root), desc="Processing scene graphs"):
@@ -52,7 +61,7 @@ def process_folder(input_root: Path, output_root: Path, blacklist: set[str], rel
         destinations = output_paths_for(input_path, input_root, output_root, len(graphs))
 
         for graph, output_path in zip(graphs, destinations):
-            filter_scene_graph(graph, standardiser)
+            filter_scene_graph(graph, standardiser, blacklist, relationship_blacklist)
             save_scene_graph_json(graph, output_path)
             processed_graphs += 1
 

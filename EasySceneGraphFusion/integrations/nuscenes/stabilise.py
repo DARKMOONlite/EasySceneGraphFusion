@@ -19,7 +19,7 @@ if str(ILP_PROJECT_ROOT) not in sys.path:
     sys.path.append(str(ILP_PROJECT_ROOT))
 
 from EasySceneGraphFusion.cli.filter import OBJECT_BLACKLIST, filter_scene_graph
-from EasySceneGraphFusion.fusion.io import load_scene_graph_json, scene_graph_to_dict
+from EasySceneGraphFusion.base.io import load_scene_graph_json, scene_graph_to_dict
 from EasySceneGraphFusion.fusion.standardiser import Standardiser
 from EasySceneGraphFusion.integrations.nuscenes.database import DBRow, DatabaseManager
 from EasySceneGraphFusion.integrations.nuscenes.util.windowing import build_scene_windows_by_length

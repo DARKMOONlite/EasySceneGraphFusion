@@ -25,6 +25,7 @@ class SceneGraphJsonEncoder(json.JSONEncoder):
         if isinstance(obj, uuid.UUID):
             return str(obj)
         return super().default(obj)
+    
 @dataclass
 class BoundingBox:
     """Axis-aligned bounding box in pixel coordinates.
@@ -98,9 +99,7 @@ class SceneObject:
     """A detected object within a scene graph.
 
     Attributes:
-        label: Raw class label as reported by the source detector.
-        canonical_label: Standardised label after language normalisation
-            (populated by the Standardiser).
+        label: Class label, updated in-place by the Standardiser.
         bbox: Bounding box in pixel coordinates (may be ``None`` for
             sources that don't provide spatial info).
         attributes: Free-form attribute strings (colours, materials, …).
@@ -115,15 +114,11 @@ class SceneObject:
     attributes: list[str] = field(default_factory=list)
     confidence: float = 1.0
     source: str = ""
-    canonical_label: str = ""
     uid: uuid.UUID = field(default_factory=uuid.uuid4)
     scene_graph_id: uuid.UUID|None = None 
 
     def __post_init__(self):
         self.label = self.label.strip().lower()
-        self.canonical_label = self.canonical_label.strip().lower()
-        if not self.canonical_label or len(self.canonical_label) == 0:
-            self.canonical_label = self.label
 
 
 @dataclass
@@ -173,46 +168,57 @@ class SceneGraph:
 
     image_id: str
     source: str = ""
-    objects: list[SceneObject] = field(default_factory=list)
-    relationships: list[Relationship] = field(default_factory=list)
+    objects: dict[uuid.UUID, SceneObject] = field(default_factory=dict)
+    relationships: dict[tuple[uuid.UUID, uuid.UUID], Relationship] = field(default_factory=dict)
     scene_graph_id:uuid.UUID = field(default_factory=uuid.uuid4)
 
     # --- convenience look-ups ---
 
     def __post_init__(self):
-        for obj in self.objects:
+        for obj in self.objects.values():
             obj.scene_graph_id = self.scene_graph_id
-        for rel in self.relationships:
+        for rel in self.relationships.values():
             rel.scene_graph_id = self.scene_graph_id
 
     def object_by_uid(self, uid: str) -> SceneObject | None:
         """Return the object with the given UID, or ``None``."""
-        for obj in self.objects:
-            if obj.uid == uid:
-                return obj
-        return None
+        return self.objects.get(uid, None)
 
     def objects_by_label(self, label: str) -> list[SceneObject]:
-        """Return all objects whose canonical label matches *label*."""
+        """Return all objects whose current label matches *label*."""
         label = label.lower()
-        return [o for o in self.objects if o.canonical_label == label]
+        return [o for o in self.objects.values() if o.label == label]
 
     def relationships_for(self, uid: str) -> list[Relationship]:
         """Return all relationships where *uid* is subject or object."""
-        return [r for r in self.relationships
+        return [r for r in self.relationships.values()
                 if r.subject_uid == uid or r.object_uid == uid]
 
     def add_object(self, obj: SceneObject) -> SceneObject:
         """Append an object and return it."""
         obj.scene_graph_id = self.scene_graph_id
-        self.objects.append(obj)
+        self.objects[obj.uid] = obj
         return obj
 
     def add_relationship(self, rel: Relationship) -> Relationship:
         """Append a relationship and return it."""
         rel.scene_graph_id = self.scene_graph_id
-        self.relationships.append(rel)
+        self.relationships[(rel.subject_uid, rel.object_uid)] = rel
         return rel
+
+    def remove(self, uid: uuid.UUID) -> None:
+        """Remove an object and its incident relationships by UID."""
+        self.objects.pop(uid, None)
+        self.relationships = {
+            k: v for k, v in self.relationships.items()
+            if v.subject_uid != uid and v.object_uid != uid
+        }
+    def remove_relationship(self, uid1: uuid.UUID,uid2: uuid.UUID=None) -> None:
+        """Remove a relationship by UID."""
+        if uid2 is None:
+            self.relationships = {k: v for k, v in self.relationships.items() if v.uid != uid1}
+        else:
+            self.relationships = {k: v for k, v in self.relationships.items() if not ((v.subject_uid == uid1 and v.object_uid == uid2) or (v.subject_uid == uid2 and v.object_uid == uid1))}
 
     def to_dict(self) -> dict:
         """Return a compact summary of the graph contents."""
@@ -221,8 +227,8 @@ class SceneGraph:
             "source": self.source,
             "num_objects": len(self.objects),
             "num_relationships": len(self.relationships),
-            "labels": sorted({o.canonical_label for o in self.objects}),
-            "predicates": sorted({r.canonical_predicate for r in self.relationships}),
+            "labels": sorted({o.label for o in self.objects.values()}),
+            "predicates": sorted({r.canonical_predicate for r in self.relationships.values()}),
         }
     def visualise(self,
             node_labels:bool=True,
@@ -232,9 +238,9 @@ class SceneGraph:
             axis:Axes|None=None,
             show_plot:bool=True):
         G = nx.Graph()
-        for obj in self.objects:
-            G.add_node(obj.uid,label=obj.canonical_label)
-        for rel in self.relationships:
+        for obj in self.objects.values():
+            G.add_node(obj.uid,label=obj.label)
+        for rel in self.relationships.values():
             G.add_edge(rel.subject_uid,rel.object_uid,label=rel.canonical_predicate)
         
         self._draw_network(network=G,
@@ -296,7 +302,7 @@ class SceneGraph:
         filtered_uids = {obj.uid for obj in filtered_objects}
         filtered_relationships = [
             rel
-            for rel in self.relationships
+            for rel in self.relationships.values()
             if rel.subject_uid in filtered_uids
             and rel.object_uid in filtered_uids
             and rel.confidence >= threshold
@@ -318,20 +324,20 @@ class SceneGraph:
         object_merge_dict= {}
         relationships =[]
         for graph in graphs:
-            uid_to_object = {obj.uid: obj for obj in merged.objects}
-            
+            uid_to_object = {obj.uid: obj for obj in merged.objects.values()}
+            uid_to_object |= {obj.uid: obj for obj in graph.objects.values()}
             object_merge_dict |= uid_to_object
-            relationships.extend(graph.relationships)
-        merged.objects = list(object_merge_dict.values())
-        merged.relationships = relationships
+            relationships.extend(graph.relationships.values())
+        merged.objects = {obj.uid: obj for obj in object_merge_dict.values()}
+        merged.relationships = {rel.uid: rel for rel in relationships}
         
         return merged
 
     def filter_by_confidence(self, threshold: float)->SceneGraph:
         """Filter objects and relationships based on a confidence threshold."""
-        filtered_objects = [obj for obj in self.objects if obj.confidence >= threshold]
+        filtered_objects = [obj for obj in self.objects.values() if obj.confidence >= threshold]
         filtered_uids = {obj.uid for obj in filtered_objects}
-        filtered_relationships = [rel for rel in self.relationships if rel.subject_uid in filtered_uids and rel.object_uid in filtered_uids and rel.confidence >= threshold]
+        filtered_relationships = [rel for rel in self.relationships.values() if rel.subject_uid in filtered_uids and rel.object_uid in filtered_uids and rel.confidence >= threshold]
         return SceneGraph(
             image_id=self.image_id,
             source=self.source,

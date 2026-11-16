@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 from copy import deepcopy
-from EasySceneGraphFusion.fusion.classes import SceneObject, SceneGraph, Relationship
+from EasySceneGraphFusion.base.classes import SceneObject, SceneGraph, Relationship
 
 
 
@@ -54,7 +54,7 @@ class TemporalSceneGraph:
 
         merged_objects: dict[UUID, SceneObject] = {}
         for graph in self.graphs:
-            for obj in graph.objects:
+            for obj in graph.objects.values():
                 merged_uid = representative_uid_by_object_uid.get(obj.uid, obj.uid)
                 existing = merged_objects.get(merged_uid)
                 if existing is None:
@@ -65,15 +65,15 @@ class TemporalSceneGraph:
                 existing.attributes = list(dict.fromkeys(existing.attributes + obj.attributes))
                 if obj.confidence > existing.confidence:
                     existing.label = obj.label
-                    existing.canonical_label = obj.canonical_label
                     existing.bbox = obj.bbox
                     existing.source = obj.source
                     existing.confidence = obj.confidence
 
-        compressed_graph.objects = list(merged_objects.values())
+        for obj in merged_objects.values():
+            compressed_graph.add_object(obj)
         seen_relationships: set[tuple[UUID, str, UUID]] = set()
         for graph in self.graphs:
-            for rel in graph.relationships:
+            for rel in graph.relationships.values():
                 subject_uid = representative_uid_by_object_uid.get(rel.subject_uid, rel.subject_uid)
                 object_uid = representative_uid_by_object_uid.get(rel.object_uid, rel.object_uid)
                 if subject_uid == object_uid:

@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 import cv2
 
-from EasySceneGraphFusion.fusion.classes import BoundingBox, SceneGraph, SceneObject, Relationship
+from EasySceneGraphFusion.base.classes import BoundingBox, SceneGraph, SceneObject, Relationship
 from EasySceneGraphFusion.temporal.tracking import NetworkFlow, NodeID
 from EasySceneGraphFusion.temporal.graph import TemporalSceneGraph
 from boxmot.trackers.basetracker import BaseTracker
@@ -83,9 +83,9 @@ class TemporalStabaliser:
         tracker_images: list[np.ndarray] = []
         for graph_idx, (scene, image) in enumerate(zip(tracked_graphs, images)):
             detections = np.zeros((len(scene.objects), 6), dtype=np.float32)
-            for idx, obj in enumerate(scene.objects):
+            for idx, obj in enumerate(scene.objects.values()):
                 if isinstance(obj.bbox, BoundingBox):
-                    class_id = label_to_class_id.setdefault(obj.canonical_label, len(label_to_class_id))
+                    class_id = label_to_class_id.setdefault(obj.label, len(label_to_class_id))
                     detections[idx] = [
                         obj.bbox.x_min,
                         obj.bbox.y_min,
@@ -116,9 +116,12 @@ class TemporalStabaliser:
             unique_nodes: list[NodeID] = list(dict.fromkeys(nodes))
             if len(unique_nodes) < 2:
                 continue
-            instances = [tracked_graphs[node.frame_idx].objects[node.obj_idx] for node in unique_nodes]
+            instances = [
+                list(tracked_graphs[node.frame_idx].objects.values())[node.obj_idx]
+                for node in unique_nodes
+            ]
             scene_graphs = [tracked_graphs[node.frame_idx] for node in unique_nodes]
-            temporal_graph.add_link(instances=instances, scene_graphs=scene_graphs, class_=instances[0].canonical_label)
+            temporal_graph.add_link(instances=instances, scene_graphs=scene_graphs, class_=instances[0].label)
         
         self.tracker.reset()
         

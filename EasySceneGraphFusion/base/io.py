@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from EasySceneGraphFusion.fusion.classes import BoundingBox, Relationship, SceneGraph, SceneObject
+from EasySceneGraphFusion.base.classes import BoundingBox, Relationship, SceneGraph, SceneObject
 
 
 # ---------------------------------------------------------------------------
@@ -236,12 +236,12 @@ def scene_graph_to_dict(graph: SceneGraph) -> dict:
     """Serialise a SceneGraph to a plain dict suitable for JSON export."""
     uid_to_id: dict[str, str] = {}
     objects = []
-    for i, obj in enumerate(graph.objects):
+    for i, obj in enumerate(graph.objects.values()):
         oid = f"{i}" # uuid is replaced with a simple integer ID for JSON export
         uid_to_id[obj.uid] = oid
         entry: dict = {
             "id": oid,
-            "label": obj.canonical_label or obj.label,
+            "label": obj.label,
             "confidence": obj.confidence,
             "source": obj.source,
         }
@@ -252,7 +252,7 @@ def scene_graph_to_dict(graph: SceneGraph) -> dict:
         objects.append(entry)
 
     relationships = []
-    for rel in graph.relationships:
+    for rel in graph.relationships.values():
         relationships.append({
             "subject_id": uid_to_id.get(rel.subject_uid, rel.subject_uid),
             "predicate": rel.canonical_predicate or rel.predicate,

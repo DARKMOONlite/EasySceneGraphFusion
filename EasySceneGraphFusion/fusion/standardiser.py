@@ -7,7 +7,7 @@ consistent canonical vocabulary before fusion.
 
 from __future__ import annotations
 from uuid import UUID
-
+from sortedcontainers import SortedSet
 #! for some reason importing spacy is causing errors in some scripts that dont use it, so we import it lazily in the Standardiser class
 # try:
 #     import os
@@ -16,12 +16,9 @@ import spacy
 # except ImportError:
 #     spacy = None
     # print("spaCy is not installed. Please install spaCy to use the Standardiser class.")
-from EasySceneGraphFusion.fusion.wordnet import (
-    get_synsets,
-    build_hierarchy,
-    wup_confidence,
-)
-from EasySceneGraphFusion.fusion.classes import SceneGraph, SceneObject
+from EasySceneGraphFusion.fusion.wordnet import wup_confidence
+from EasySceneGraphFusion.base.classes import SceneGraph
+
 
 
 class Standardiser:
@@ -29,24 +26,16 @@ class Standardiser:
 
     Pipeline applied per label:
         1. Lower-case + strip whitespace
-        2. Explicit synonym mapping (user-supplied + built-in defaults)
-        3. spaCy lemmatisation (``dogs`` → ``dog``)
-        4. WordNet-based merging: if two labels share a close enough hypernym
-           (above ``wup_threshold``), they are mapped to the same canonical form.
+        1.5 Check forced synonym map for known mappings that override other steps
+        2. spaCy lemmatisation (``dogs`` → ``dog``)
+        3. WordNet-based merging: if two labels share a close enough hypernym
+           (above ``wup_threshold``), they are mapped to the same canonical form, also standardise to a known vocabulary if possible.
+        4. In strict mode, discard labels/predicates outside the known vocabulary.
 
     The canonical vocabulary is built lazily as graphs are processed.
     """
 
-    def __init__(
-        self,
-        *,
-        object_syn_map: dict[str, str] = {},
-        predicate_syn_map: dict[str, str] = {},
-        wup_threshold: float = 0.8,
-        spacy_model: str = "en_core_web_sm",
-        blacklist: set[str] | None = None,
-        relationship_blacklist: set[str] | None = None,
-    ):
+    def __init__(self,wup_threshold: float = 0.8,spacy_model: str = "en_core_web_sm"):
         try:
             self.nlp = spacy.load(spacy_model)
         except OSError:
@@ -54,96 +43,111 @@ class Standardiser:
                 f"spaCy model '{spacy_model}' not found. Please install it with 'python -m spacy download {spacy_model}'."
             )
         self.wup_threshold = wup_threshold
-        self.blacklisted_labels = {label.strip().lower() for label in (blacklist or set())}
-        self.blacklisted_relationships = {label.strip().lower() for label in (relationship_blacklist or set())}
+        
+        self._object_vocabulary: SortedSet[str] = SortedSet()
+        self._predicate_vocabulary: SortedSet[str] = SortedSet()
+        self.strict = False # Whether to enforce strict vocabulary adherence, if true than only labels/predicates in the vocabulary are kept
+        self.forced_obj_syn_map: dict[str,str] = {}
+        self.forced_pred_syn_map: dict[str,str] = {}
 
-        # label → canonical label
-        self._object_map: dict[str, str] = object_syn_map
-        self._predicate_map: dict[str, str] = predicate_syn_map
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+    def set_strict(self, strict: bool) -> None:
+        """Set whether to enforce strict vocabulary adherence."""
+        self.strict = strict
+        
+    def set_forced_synonym_maps(self, forced_obj_syn_map: dict[str,str]|None=None, forced_pred_syn_map: dict[str,str]|None=None) -> None:
+        """Set the forced synonym maps for objects and predicates."""
+        self.forced_obj_syn_map = forced_obj_syn_map if forced_obj_syn_map is not None else {}
+        self.forced_pred_syn_map = forced_pred_syn_map if forced_pred_syn_map is not None else {}
+        
+    def set_vocabulary(self, object_vocabulary: set[str]=None, predicate_vocabulary: set[str] = None, strict: bool = False) -> None:
+        """Set a known canonical vocabulary for object labels and optionally for predicates."""
+        self._object_vocabulary = SortedSet(object_vocabulary) if object_vocabulary is not None else SortedSet()
+        self._predicate_vocabulary = SortedSet(predicate_vocabulary) if predicate_vocabulary is not None else SortedSet()
+        if strict:
+            self.strict = True
 
     def standardise(self, graph: SceneGraph) -> SceneGraph:
-        """Standardise all labels and predicates in *graph* **in-place** and return it."""
-        for obj in graph.objects:
-            obj.canonical_label = self.canonicalise_label(obj.label)
-        for rel in graph.relationships:
-            rel.canonical_predicate = self.canonicalise_predicate(rel.predicate)
-        return graph
-    
-    def blacklist(self, graph: SceneGraph) -> SceneGraph:
-        """Remove blacklisted objects and their incident relationships in-place."""
-        removed_object_ids: set[UUID] = set()
-        remaining_objects = []
-
-        for obj in graph.objects:
-            if obj.canonical_label in self.blacklisted_labels or obj.label in self.blacklisted_labels:
-                removed_object_ids.add(obj.uid)
+        """Overwrite object labels and set canonical predicates in-place."""
+        for obj in list(graph.objects.values()):
+            new_label = self.canonicalise_label(obj.label)
+            if new_label is None:
+                graph.remove(obj.uid)
             else:
-                remaining_objects.append(obj)
-
-        graph.objects = remaining_objects
-        graph.relationships = [
-            rel
-            for rel in graph.relationships
-            if rel.subject_uid not in removed_object_ids and rel.object_uid not in removed_object_ids
-        ]
-        graph.relationships = [ #? remove the blacklisted relationships
-            rel
-            for rel in graph.relationships
-            if rel.canonical_predicate not in self.blacklisted_relationships and rel.predicate not in self.blacklisted_relationships
-        ]
+                obj.label = new_label
+            
+        for key, rel in list(graph.relationships.items()):
+            new_predicate = self.canonicalise_predicate(rel.predicate)
+            if new_predicate is None:
+                graph.remove_relationship(key)
+            else:
+                rel.canonical_predicate = new_predicate
+                
         return graph
     
-    def canonicalise_label(self, label: str) -> str:
+    def canonicalise_label(self, label: str) -> str | None:
         """Return the canonical form of an object *label*."""
+
+        
+        # Step 1: Lower-case + strip whitespace
         label = label.strip().lower()
-        if label in self._object_map:
-            return self._object_map[label]
-
+        if label in self._object_vocabulary:
+            return label
+        # Step 1.5: Check forced synonym map if it exists
+        if label in self.forced_obj_syn_map:
+            return self.forced_obj_syn_map[label]
+        
+        # Step 2: Lemmatise the label
         lemma = self._lemmatise(label)
-        if lemma in self._object_map:
-            self._object_map[label] = self._object_map[lemma]
-            return self._object_map[label]
+        if lemma in self._object_vocabulary:
+            return lemma
 
-        # check against every known canonical label via WordNet similarity
-        canonical = self._find_wordnet_match(lemma, set(self._object_map.values()))
+        # Step 3: check against every known canonical label via WordNet similarity
+        canonical = self._find_wordnet_match(lemma, self._object_vocabulary)
         if canonical is not None:
-            self._object_map[label] = canonical
-            self._object_map[lemma] = canonical
             return canonical
 
         # no match — this lemma becomes its own canonical form
-        self._object_map[label] = lemma
-        self._object_map[lemma] = lemma
-        return lemma
+        if not self.strict:
+            self._object_vocabulary.add(lemma)
+            return lemma
+        return None
 
-    def canonicalise_predicate(self, predicate: str) -> str:
+    def canonicalise_predicate(self, predicate: str) -> str | None:
         """Return the canonical form of a relationship *predicate*."""
+
+
+        # Step 1: Lower-case + strip whitespace
         predicate = predicate.strip().lower()
-        if predicate in self._predicate_map:
-            return self._predicate_map[predicate]
-
+        if predicate in self._predicate_vocabulary:
+            return predicate
+        # Step 1.5: Check forced synonym map if it exists
+        if predicate in self.forced_pred_syn_map:
+            return self.forced_pred_syn_map[predicate]
+        
+        # Step 2: Lemmatise the predicate
         lemma = self._lemmatise(predicate)
-        if lemma in self._predicate_map:
-            self._predicate_map[predicate] = self._predicate_map[lemma]
-            return self._predicate_map[predicate]
+        if lemma in self._predicate_vocabulary:
+            return lemma
 
-        self._predicate_map[predicate] = lemma
-        self._predicate_map[lemma] = lemma
-        return lemma
+        # Step 3: No match — this lemma becomes its own canonical form
+        if not self.strict:
+            self._predicate_vocabulary.add(lemma)
+            return lemma
+        return None
 
     @property
     def label_vocabulary(self) -> set[str]:
         """The current set of canonical object labels."""
-        return set(self._object_map.values())
+        return set(self._object_vocabulary)
 
     @property
     def predicate_vocabulary(self) -> set[str]:
         """The current set of canonical predicates."""
-        return set(self._predicate_map.values())
+        return set(self._predicate_vocabulary)
 
     # ------------------------------------------------------------------
     # Internals

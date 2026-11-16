@@ -9,7 +9,7 @@ Modules:
 """
 
 from .fusion import FusionConfig, ObjectMatch, SceneGraphFusion
-from .io import (
+from ..base.io import (
     load_coco_detections,
     load_scene_graph_json,
     load_scene_graphs_json,
@@ -17,7 +17,7 @@ from .io import (
     save_scene_graph_json,
     scene_graph_to_dict,
 )
-from .classes import BoundingBox, Relationship, SceneGraph, SceneGraphJsonEncoder, SceneObject
+from ..base.classes import BoundingBox, Relationship, SceneGraph, SceneGraphJsonEncoder, SceneObject
 from .standardiser import Standardiser
 
 __all__ = [

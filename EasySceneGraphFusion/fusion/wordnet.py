@@ -14,7 +14,6 @@ from pprint import pprint
 from pathlib import Path
 import shutil
 from enum import Enum
-KEY_NOUNS = {"plate","tableware","object","container","human"}
 
 class WordNetType(Enum):
     ADJ = "a"
@@ -133,11 +132,3 @@ def directed_wup_confidence(term_a: str, term_b: str, max_depth: int, word_type:
                 best_wup = sim
     breadth = hits / len(syns_a)
     return best_wup * math.sqrt(breadth)
-
-if __name__ == "__main__":
-    synsets = wn.synsets("plate", pos=wn.NOUN,lang='eng')
-    chains = set()
-    for syn in synsets:
-        chains.update(get_relevant_hypernyms(syn, KEY_NOUNS))
-    pprint(chains)
-    

@@ -3,7 +3,7 @@ from typing import NamedTuple
 
 from ortools.graph.python import min_cost_flow
 from dataclasses import dataclass
-from EasySceneGraphFusion.fusion.classes import BoundingBox, SceneGraph, SceneGraphShape,SceneObject,Relationship
+from EasySceneGraphFusion.base.classes import BoundingBox, SceneGraph, SceneGraphShape,SceneObject,Relationship
 from collections import Counter
 import matplotlib.pyplot as plt
 @dataclass
@@ -276,9 +276,7 @@ class NetworkFlow:
         return 1.0 - obj1.bbox.iou(obj2.bbox)
     @staticmethod
     def _label_penalty(obj1: SceneObject, obj2: SceneObject) -> float:
-        label_penalty = 0.0 if obj1.label == obj2.label else 1.0
-        canonical_label_penalty = 0.0 if obj1.canonical_label == obj2.canonical_label else 1.0
-        return label_penalty + canonical_label_penalty
+        return 0.0 if obj1.label == obj2.label else 1.0
 
     @staticmethod
     def _relationship_signature(obj: SceneObject, rels: list[Relationship]) -> Counter[tuple[str, str]]:

@@ -11,7 +11,7 @@ from PIL import Image
 from EasySceneGraphFusion.cli.defaults import _DEFAULT_OBJECT_SYNONYMS, _DEFAULT_PREDICATE_SYNONYMS
 from EasySceneGraphFusion.cli.overlay import image_for_graph
 from EasySceneGraphFusion.fusion import Standardiser, load_scene_graph_json, save_scene_graph_json
-from EasySceneGraphFusion.fusion.io import collect_scene_graph_files
+from EasySceneGraphFusion.base.io import collect_scene_graph_files
 from EasySceneGraphFusion.temporal import TemporalStabaliser
 
 
@@ -52,16 +52,16 @@ def main(argv: list[str] | None = None) -> None:
     except (FileNotFoundError, ValueError) as exc:
         parser.error(str(exc))
 
-    standardiser = Standardiser(
-        object_syn_map=_DEFAULT_OBJECT_SYNONYMS.copy(),
-        predicate_syn_map=_DEFAULT_PREDICATE_SYNONYMS.copy(),
+    standardiser = Standardiser()
+    standardiser.set_forced_synonym_maps(
+        _DEFAULT_OBJECT_SYNONYMS.copy(), _DEFAULT_PREDICATE_SYNONYMS.copy()
     )
     graphs = []
     images = []
     for graph_path, image_path in zip(graph_paths, image_paths):
         graph = load_scene_graph_json(graph_path, source=str(graph_path))
         standardiser.standardise(graph)
-        if any(obj.bbox is None or obj.bbox.area <= 0 for obj in graph.objects):
+        if any(obj.bbox is None or obj.bbox.area <= 0 for obj in graph.objects.values()):
             parser.error(f"tracking requires a non-empty bounding box for every object: {graph_path}")
         graphs.append(graph)
         with Image.open(image_path) as image:

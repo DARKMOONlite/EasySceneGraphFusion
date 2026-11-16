@@ -157,11 +157,11 @@ def compare_scene_graphs(
             relationship.canonical_predicate,
             relationship.object_uid,
         )
-        for relationship in graph_b.relationships
+        for relationship in graph_b.relationships.values()
     )
 
     shared_relationships = 0
-    for relationship in graph_a.relationships:
+    for relationship in graph_a.relationships.values():
         mapped_subject = object_mapping.get(relationship.subject_uid)
         mapped_object = object_mapping.get(relationship.object_uid)
         if mapped_subject is None or mapped_object is None:
@@ -225,7 +225,6 @@ def compare_paths(
         graph_b = load_scene_graph_json(graph_b_file, source=str(graph_b_file))
         for graph in (graph_a, graph_b):
             standardiser.standardise(graph)
-            standardiser.blacklist(graph)
         comparisons.append(compare_scene_graphs(graph_a, graph_b, fusion))
     return aggregate_comparisons(
         comparisons, graph_a_only_count, graph_b_only_count
@@ -259,7 +258,10 @@ def main() -> None:
     args = parser.parse_args()
 
     install_wordnet()
-    standardiser = Standardiser(wup_threshold=args.wup_threshold,object_syn_map=_DEFAULT_OBJECT_SYNONYMS, predicate_syn_map=_DEFAULT_PREDICATE_SYNONYMS)
+    standardiser = Standardiser(wup_threshold=args.wup_threshold)
+    standardiser.set_forced_synonym_maps(
+        _DEFAULT_OBJECT_SYNONYMS.copy(), _DEFAULT_PREDICATE_SYNONYMS.copy()
+    )
     fusion = SceneGraphFusion(config=FusionConfig(iou_threshold=args.iou_threshold))
     try:
         result = compare_paths(args.graph_a, args.graph_b, standardiser, fusion)

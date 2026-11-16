@@ -12,6 +12,7 @@ dependencies = [
     "pillow",
     "scipy >= 1.16.0",
     "spacy",
+    "sortedcontainers",
     "tqdm",
     
 ]

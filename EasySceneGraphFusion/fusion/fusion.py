@@ -19,7 +19,7 @@ from dataclasses import astuple, dataclass, field, replace
 from typing import Callable, Hashable
 from uuid import UUID
 
-from EasySceneGraphFusion.fusion.classes import BoundingBox, Relationship, SceneGraph, SceneObject
+from EasySceneGraphFusion.base.classes import BoundingBox, Relationship, SceneGraph, SceneObject
 from EasySceneGraphFusion.fusion.wordnet import WordNetType, wup_confidence
 from scipy.cluster.hierarchy import DisjointSet
 # ---------------------------------------------------------------------------
@@ -134,7 +134,9 @@ class SceneGraphFusion:
         all_matches: list[ObjectMatch] = []
         for i in range(len(graphs) - 1):
             for j in range(i + 1, len(graphs)):
-                matches, _ = self._match_objects(graphs[i].objects, graphs[j].objects)
+                matches, _ = self._match_objects(
+                    list(graphs[i].objects.values()), list(graphs[j].objects.values())
+                )
                 all_matches.extend(matches)
         return all_matches
 
@@ -142,18 +144,17 @@ class SceneGraphFusion:
         """Merge a list of scene graphs and return the unified result.
 
         All input graphs should already have been passed through the
-        :class:`~pipeline.standardiser.Standardiser` so that canonical
-        labels are populated.
+        :class:`~pipeline.standardiser.Standardiser` so that object labels
+        are standardised.
         """
         if not graphs:
             return SceneGraph(image_id="")
         merged = self.merge_scene_graphs(graphs)
             
         if self.config.label_set is not None: # filter out objects whose canonical label is not in the allowed set
-            merged.objects = [o for o in merged.objects if o.canonical_label in self.config.label_set]
-            # also filter relationships to only include those whose subject and object are still present
-            valid_uids = set(o.uid for o in merged.objects)
-            merged.relationships = [r for r in merged.relationships if r.subject_uid in valid_uids and r.object_uid in valid_uids]    
+            for obj in list(merged.objects.values()):
+                if obj.label not in self.config.label_set:
+                    merged.remove(obj.uid)
         
         return merged
 
@@ -166,7 +167,7 @@ class SceneGraphFusion:
         if not scene_graphs:
             return SceneGraph(image_id="")
 
-        objects = [obj for graph in scene_graphs for obj in graph.objects]
+        objects = [obj for graph in scene_graphs for obj in graph.objects.values()]
 
         candidates: list[tuple[float, SceneObject, SceneObject]] = [] # candidates to merge that are above the threshold.
         
@@ -205,12 +206,15 @@ class SceneGraphFusion:
 
         merged_relationships:list[Relationship] = self.merge_relationships(scene_graphs,uid_set)
         
-        return SceneGraph(
+        merged = SceneGraph(
             image_id=scene_graphs[0].image_id,
             source=_join_sources(*(graph.source for graph in scene_graphs)),
-            objects=merged_objects,
-            relationships=merged_relationships,
         )
+        for obj in merged_objects:
+            merged.add_object(obj)
+        for relationship in merged_relationships:
+            merged.add_relationship(relationship)
+        return merged
     # ------------------------------------------------------------------
     # Object merging
     # ------------------------------------------------------------------
@@ -219,7 +223,7 @@ class SceneGraphFusion:
     def merge_objects(self,scene_graphs:list[SceneGraph],uid_set:DisjointSet)->list[SceneObject]:
         merged_objects:list[SceneObject] = []
         
-        objects = [obj for graph in scene_graphs for obj in graph.objects]
+        objects = [obj for graph in scene_graphs for obj in graph.objects.values()]
         
         for group in uid_set.subsets():
             objs = [obj for obj in objects if obj.uid in group]
@@ -230,7 +234,6 @@ class SceneGraphFusion:
                 attributes=sorted({attribute for obj in objs for attribute in obj.attributes}),
                 confidence=self._merge_confidences([obj.confidence for obj in objs]),
                 source=_join_sources(*(obj.source for obj in objs)),
-                canonical_label=primary.canonical_label,
                 uid=min((obj.uid for obj in objs), key=str),
             )
             merged_objects.append(merged_obj)
@@ -246,7 +249,7 @@ class SceneGraphFusion:
         #? remap relationships to the merged object uids, and group them by (subject_uid, object_uid)
         relationships_by_endpoints: dict[tuple[UUID, UUID], list[ Relationship]] = {}
         for graph in scene_graphs:
-            for relationship in graph.relationships:
+            for relationship in graph.relationships.values():
                 subject_uid = min(uid_set.subset(relationship.subject_uid), key=str)
                 object_uid = min(uid_set.subset(relationship.object_uid), key=str)
                 relationships_by_endpoints.setdefault((subject_uid, object_uid), []).append(
@@ -397,8 +400,8 @@ class SceneGraphFusion:
                 return 1.0
             return wup_confidence(la, lb,word_type=word_type)
         elif isinstance(a, SceneObject) and isinstance(b, SceneObject):
-            la = a.canonical_label
-            lb = b.canonical_label
+            la = a.label
+            lb = b.label
             if la == lb:
                 return 1.0
             return wup_confidence(la, lb, word_type=word_type)

@@ -58,10 +58,10 @@ def overlay(graph: SceneGraph, image: Image.Image, font_size: int = 14) -> Image
     except OSError:
         font = ImageFont.load_default()
     objects = [(obj, PALETTE[index % len(PALETTE)])
-               for index, obj in enumerate(graph.objects) if obj.bbox]
+               for index, obj in enumerate(graph.objects.values()) if obj.bbox]
     by_uid = {obj.uid: obj for obj, _ in objects}
 
-    for relationship in graph.relationships:
+    for relationship in graph.relationships.values():
         subject = by_uid.get(relationship.subject_uid)
         object_ = by_uid.get(relationship.object_uid)
         if not subject or not object_:
@@ -77,7 +77,7 @@ def overlay(graph: SceneGraph, image: Image.Image, font_size: int = 14) -> Image
     for object_, colour in objects:
         box = object_.bbox
         draw.rectangle((box.x_min, box.y_min, box.x_max, box.y_max), outline=colour, width=2)
-        label = object_.canonical_label or object_.label
+        label = object_.label
         width, height = _text_size(draw, label, font)
         x, y = box.x_min, max(0, box.y_min - height - 3)
         draw.rectangle((x - 1, y - 1, x + width + 2, y + height + 2), fill="black")

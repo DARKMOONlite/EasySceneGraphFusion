@@ -1,9 +1,9 @@
 
 from argparse import ArgumentParser
 from EasySceneGraphFusion.fusion import Standardiser, SceneGraphFusion, FusionConfig, save_scene_graph_json, load_scene_graph_json
-from EasySceneGraphFusion.fusion.classes import SceneGraph
+from EasySceneGraphFusion.base.classes import SceneGraph
 from EasySceneGraphFusion.fusion.wordnet import install_wordnet
-from EasySceneGraphFusion.fusion.io import collect_scene_graph_files
+from EasySceneGraphFusion.base.io import collect_scene_graph_files
 from EasySceneGraphFusion.cli.defaults import _DEFAULT_OBJECT_SYNONYMS, _DEFAULT_PREDICATE_SYNONYMS
 from tqdm import tqdm
 import os
@@ -31,16 +31,18 @@ def main(args):
         return
         
     fusion = SceneGraphFusion(config=FusionConfig(iou_threshold=args.iou_threshold))
-    std = Standardiser(wup_threshold=args.wup_threshold, object_syn_map=_DEFAULT_OBJECT_SYNONYMS, predicate_syn_map=_DEFAULT_PREDICATE_SYNONYMS )
+    std = Standardiser(wup_threshold=args.wup_threshold)
+    std.set_forced_synonym_maps(
+        _DEFAULT_OBJECT_SYNONYMS.copy(), _DEFAULT_PREDICATE_SYNONYMS.copy()
+    )
     
     Path(args.output).mkdir(parents=True, exist_ok=True)
     
-    for filename in tqdm(common_files, desc="Fusing scene graphs"):
+    for filename in tqdm(sorted(common_files), desc="Fusing scene graphs"):
         
         scene_graphs = [load_scene_graph_json(folder / filename, source=str(folder / filename)) for folder in folders]
         for sg in scene_graphs:
             std.standardise(sg)
-            std.blacklist(sg)
 
         # 3. Fuse into a single graph
         merged: SceneGraph = fusion.fuse(scene_graphs)
