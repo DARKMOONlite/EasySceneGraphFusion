@@ -16,17 +16,9 @@ from EasySceneGraphFusion.temporal import TemporalStabaliser
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = ArgumentParser(
-        description="Track entities across consecutive scene graphs and save one compressed graph.",
-    )
-    parser.add_argument(
-        "graphs", type=Path, nargs="+",
-        help="JSON files in temporal order, or folders expanded in lexicographic path order. Use one sequence per run.",
-    )
-    parser.add_argument(
-        "--images", type=Path, required=True,
-        help="Folder containing matching images, located recursively by graph filename stem.",
-    )
+    parser = ArgumentParser(description="Track entities across consecutive scene graphs and save one compressed graph.",)
+    parser.add_argument("graphs", type=Path, nargs="+",help="JSON files in temporal order, or folders expanded in lexicographic path order. Use one sequence per run.",)
+    parser.add_argument("--images", type=Path, required=True,help="Folder containing matching images, located recursively by graph filename stem.",)
     parser.add_argument("-o", "--output", type=Path, default=Path("stabilised_graph.json"))
     parser.add_argument("--visualise", action="store_true", help="Display tracked images and the compressed graph.")
     args = parser.parse_args(argv)

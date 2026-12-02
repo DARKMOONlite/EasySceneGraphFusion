@@ -35,7 +35,7 @@ class CliCompatibilityTests(unittest.TestCase):
         self.root = Path(self.temporary_directory.name)
         nlp = lambda text: [SimpleNamespace(lemma_=word) for word in text.split()]
         self.enterContext(patch("EasySceneGraphFusion.fusion.standardiser.spacy.load", return_value=nlp))
-        self.enterContext(patch("EasySceneGraphFusion.fusion.standardiser.wup_confidence", return_value=0.0))
+        self.enterContext(patch("EasySceneGraphFusion.fusion.wordnet.wup_confidence", return_value=0.0))
         self.enterContext(patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=0.0))
 
     def write_graph(self, path, *, label="man"):

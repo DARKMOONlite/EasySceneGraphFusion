@@ -18,7 +18,8 @@ from ..base.io import (
     scene_graph_to_dict,
 )
 from ..base.classes import BoundingBox, Relationship, SceneGraph, SceneGraphJsonEncoder, SceneObject
-from .standardiser import Standardiser, WuPalmerStandardiser
+from .standardiser import Standardiser
+from .wordnet import WuPalmerStandardiser
 
 __all__ = [
     "BoundingBox",

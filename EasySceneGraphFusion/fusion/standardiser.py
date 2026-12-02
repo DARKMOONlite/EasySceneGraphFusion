@@ -9,21 +9,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from uuid import UUID
 from sortedcontainers import SortedSet
-#! for some reason importing spacy is causing errors in some scripts that dont use it, so we import it lazily in the Standardiser class
-# try:
-#     import os
-#     os.environ.setdefault("MPLCONFIGDIR", "/tmp/matplotlib_cache")
 import spacy
-# except ImportError:
-#     spacy = None
-    # print("spaCy is not installed. Please install spaCy to use the Standardiser class.")
-from EasySceneGraphFusion.fusion.wordnet import wup_confidence
 from EasySceneGraphFusion.base.classes import SceneGraph
-
-
-
-
-
 
 class Standardiser(ABC):
     """Normalise object labels and relationship predicates across scene graphs.
@@ -31,7 +18,7 @@ class Standardiser(ABC):
     Pipeline applied per label:
         1. Lower-case + strip whitespace
         1.5 Check forced synonym map for known mappings that override other steps
-        2. spaCy lemmatisation (``dogs`` → ``dog``)
+        2. spaCy lemmatisation (``dogs`` → ``dog``), can be disabled with ``disable_lemma=True``
         3. WordNet-based merging: if two labels share a close enough hypernym
            (above ``wup_threshold``), they are mapped to the same canonical form, also standardise to a known vocabulary if possible.
         4. In strict mode, discard labels/predicates outside the known vocabulary.
@@ -39,14 +26,16 @@ class Standardiser(ABC):
     The canonical vocabulary is built lazily as graphs are processed.
     """
 
-    def __init__(self,wup_threshold: float = 0.8,spacy_model: str = "en_core_web_sm"):
-        try:
-            self.nlp = spacy.load(spacy_model)
-        except OSError:
-            raise RuntimeError(
-                f"spaCy model '{spacy_model}' not found. Please install it with 'python -m spacy download {spacy_model}'."
-            )
+    def __init__(self,wup_threshold: float = 0.8,disable_lemma: bool = False,spacy_model: str = "en_core_web_sm"):
+        if not disable_lemma:
+            try:
+                self.nlp = spacy.load(spacy_model)
+            except OSError:
+                raise RuntimeError(
+                    f"spaCy model '{spacy_model}' not found. Please install it with 'python -m spacy download {spacy_model}'."
+                )
         self.wup_threshold = wup_threshold
+        self.disable_lemma = disable_lemma
         
         self._object_vocabulary: SortedSet[str] = SortedSet()
         self._predicate_vocabulary: SortedSet[str] = SortedSet()
@@ -164,6 +153,8 @@ class Standardiser(ABC):
 
     def _lemmatise(self, text: str) -> str:
         """Lemmatise a (possibly multi-word) string with spaCy."""
+        if self.disable_lemma: # If lemmatization is disabled, return the text as-is
+            return text
         doc = self.nlp(text)
         return " ".join(token.lemma_ for token in doc).strip()
 
@@ -174,19 +165,7 @@ class Standardiser(ABC):
 
 
 
-class WuPalmerStandardiser(Standardiser):
-    def __init__(self, *args, wup_threshold: float = 0.9, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.wup_threshold = wup_threshold
-    def _find_match(self, term: str, candidates: set[str]) -> str | None:
-        """Return the candidate with highest Wu-Palmer confidence above threshold."""
-        best_score = 0.0
-        best_candidate = None
-        for candidate in candidates:
-            score = wup_confidence(term, candidate)
-            if score > best_score:
-                best_score = score
-                best_candidate = candidate
-        if best_score >= self.wup_threshold:
-            return best_candidate
-        return None
+
+
+
+

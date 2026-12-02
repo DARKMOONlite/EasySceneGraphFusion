@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from EasySceneGraphFusion.fusion.standardiser import WuPalmerStandardiser
+from EasySceneGraphFusion.fusion.wordnet import WuPalmerStandardiser
 
 
 class WuPalmerStandardiserTests(unittest.TestCase):
@@ -16,7 +16,7 @@ class WuPalmerStandardiserTests(unittest.TestCase):
         standardiser = WuPalmerStandardiser(wup_threshold=0.85)
         standardiser.set_vocabulary({"car", "truck"}, strict=True)
         with patch(
-            "EasySceneGraphFusion.fusion.standardiser.wup_confidence",
+            "EasySceneGraphFusion.fusion.wordnet.wup_confidence",
             side_effect=lambda term, candidate: {"car": 0.8, "truck": 0.85}[candidate],
         ):
             self.assertEqual(standardiser.canonicalise_label("vehicle"), "truck")
@@ -24,19 +24,19 @@ class WuPalmerStandardiserTests(unittest.TestCase):
     def test_candidates_below_threshold_are_rejected_in_strict_mode(self):
         standardiser = WuPalmerStandardiser(wup_threshold=0.9)
         standardiser.set_vocabulary({"car"}, strict=True)
-        with patch("EasySceneGraphFusion.fusion.standardiser.wup_confidence", return_value=0.89):
+        with patch("EasySceneGraphFusion.fusion.wordnet.wup_confidence", return_value=0.89):
             self.assertIsNone(standardiser.canonicalise_label("vehicle"))
         self.assertEqual(standardiser.label_vocabulary, {"car"})
 
     def test_equal_scores_are_resolved_deterministically(self):
         standardiser = WuPalmerStandardiser()
         standardiser.set_vocabulary({"truck", "car"}, strict=True)
-        with patch("EasySceneGraphFusion.fusion.standardiser.wup_confidence", return_value=0.95):
+        with patch("EasySceneGraphFusion.fusion.wordnet.wup_confidence", return_value=0.95):
             self.assertEqual(standardiser.canonicalise_label("vehicle"), "car")
 
     def test_no_semantic_match_learns_the_label_in_non_strict_mode(self):
         standardiser = WuPalmerStandardiser()
         standardiser.set_vocabulary({"car"})
-        with patch("EasySceneGraphFusion.fusion.standardiser.wup_confidence", return_value=0.1):
+        with patch("EasySceneGraphFusion.fusion.wordnet.wup_confidence", return_value=0.1):
             self.assertEqual(standardiser.canonicalise_label("dog"), "dog")
         self.assertEqual(standardiser.label_vocabulary, {"car", "dog"})

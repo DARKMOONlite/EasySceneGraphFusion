@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from EasySceneGraphFusion.base.classes import BoundingBox, Relationship, SceneGraph, SceneObject
 from EasySceneGraphFusion.fusion.fusion import FusionConfig, SceneGraphFusion
-from EasySceneGraphFusion.fusion.standardiser import WuPalmerStandardiser
+from EasySceneGraphFusion.fusion.wordnet import WuPalmerStandardiser
 
 
 class SceneGraphFusionTests(unittest.TestCase):
@@ -151,7 +151,7 @@ class SceneGraphFusionTests(unittest.TestCase):
         nlp = lambda text: [SimpleNamespace(lemma_=word) for word in text.split()]
         with (
             patch("EasySceneGraphFusion.fusion.standardiser.spacy.load", return_value=nlp),
-            patch("EasySceneGraphFusion.fusion.standardiser.wup_confidence", return_value=0.0),
+            patch("EasySceneGraphFusion.fusion.wordnet.wup_confidence", return_value=0.0),
         ):
             standardiser = WuPalmerStandardiser()
             standardiser.set_vocabulary({"person"}, {"on"}, strict=True)

@@ -8,11 +8,10 @@ Modules:
 
 from .graph import Link, TemporalSceneGraph
 from .stabiliser import TemporalStabaliser
-from .tracking import NetworkFlow, NodeID, TrackingConfig
+from .tracking import  NodeID, TrackingConfig
 
 __all__ = [
     "Link",
-    "NetworkFlow",
     "NodeID",
     "TemporalSceneGraph",
     "TemporalStabaliser",

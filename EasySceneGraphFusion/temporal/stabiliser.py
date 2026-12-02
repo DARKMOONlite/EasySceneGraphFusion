@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 import cv2
 
 from EasySceneGraphFusion.base.classes import BoundingBox, SceneGraph, SceneObject, Relationship
-from EasySceneGraphFusion.temporal.tracking import NetworkFlow, NodeID
+from EasySceneGraphFusion.temporal.tracking import NodeID
 from EasySceneGraphFusion.temporal.graph import TemporalSceneGraph
 from boxmot.trackers.basetracker import BaseTracker
 from boxmot.trackers.tracker_zoo import create_tracker

@@ -1,5 +1,7 @@
 from __future__ import annotations
 import os
+
+from EasySceneGraphFusion.fusion.standardiser import Standardiser
 WORDNET_DIR = "/mnt/sda1/Datasets/NLTK/wordnet-2022"
 WORDNET_2022_DIR = "/mnt/sda1/Datasets/NLTK/wordnet-2022/corpora/wordnet2022"
 WORDNET_CORRECT_DIR = "/mnt/sda1/Datasets/NLTK/wordnet-2022/corpora/wordnet"
@@ -132,3 +134,23 @@ def directed_wup_confidence(term_a: str, term_b: str, max_depth: int, word_type:
                 best_wup = sim
     breadth = hits / len(syns_a)
     return best_wup * math.sqrt(breadth)
+
+
+
+
+class WuPalmerStandardiser(Standardiser):
+    def __init__(self, *args, wup_threshold: float = 0.9, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.wup_threshold = wup_threshold
+    def _find_match(self, term: str, candidates: set[str]) -> str | None:
+        """Return the candidate with highest Wu-Palmer confidence above threshold."""
+        best_score = 0.0
+        best_candidate = None
+        for candidate in candidates:
+            score = wup_confidence(term, candidate)
+            if score > best_score:
+                best_score = score
+                best_candidate = candidate
+        if best_score >= self.wup_threshold:
+            return best_candidate
+        return None
