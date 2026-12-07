@@ -28,9 +28,20 @@ This package is an open-set/open-vocabulary scene graph fusion package for fusin
 
 ```bash
 pip install .
+
+python -m unittest discover -s EasySceneGraphFusion/tests/ -v   
+
 ```
 > [!NOTE]
 > To install the nuscene dependant code, please include the NuScenes dependencies: `pip install '.[nuscenes]'`. This package however currently requires `Numpy` <2.0.0 and python 3.9/3.13.
+
+To compare open vocabulary scene graphs you will need to install one of the following methods, either `NLTK` or `FastText`
+
+```bash
+pip install .[nltk]
+
+pip install .[fasttext]
+```
 
 ## Usage
 

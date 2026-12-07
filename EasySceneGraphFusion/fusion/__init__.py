@@ -17,7 +17,7 @@ from ..base.io import (
     save_scene_graph_json,
     scene_graph_to_dict,
 )
-from ..base.classes import BoundingBox, Relationship, SceneGraph, SceneGraphJsonEncoder, SceneObject
+from ..base.classes import BoundingBox, Relationship, SceneGraph, SceneGraphJsonEncoder, SceneObject, SceneGraphShape
 from .standardiser import Standardiser
 from .wordnet import WuPalmerStandardiser
 

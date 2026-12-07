@@ -4,8 +4,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
-from EasySceneGraphFusion.base.classes import Relationship, SceneGraph, SceneObject
+import matplotlib.pyplot as plt
+
+from EasySceneGraphFusion.base.classes import Relationship, SceneGraph, SceneGraphShape, SceneObject
 from EasySceneGraphFusion.base.io import load_scene_graph_json, save_scene_graph_json, scene_graph_to_dict
+from EasySceneGraphFusion.visualisation import visualise
 
 
 class SceneGraphTests(unittest.TestCase):
@@ -158,13 +161,51 @@ class SceneGraphTests(unittest.TestCase):
         self.graph.relationships = {self.forward.uid: self.forward}
         self.dog.label = "hound"
         self.forward.predicate = "on"
-        with patch.object(self.graph, "_draw_network") as draw:
-            self.graph.visualise(show_plot=False)
+        for render in (visualise, SceneGraph.visualise):
+            with self.subTest(render=render):
+                with patch("EasySceneGraphFusion.visualisation._draw_network") as draw:
+                    render(self.graph, show_plot=False)
 
-        network = draw.call_args.kwargs["network"]
-        self.assertEqual(network.nodes[self.dog.uid]["label"], "hound")
-        self.assertEqual(network[self.dog.uid][self.cat.uid]["label"], "on")
-        self.assertFalse(draw.call_args.kwargs["show_plot"])
+                network = draw.call_args.kwargs["network"]
+                self.assertEqual(network.nodes[self.dog.uid]["label"], "hound")
+                self.assertEqual(network[self.dog.uid][self.cat.uid]["label"], "on")
+                self.assertFalse(draw.call_args.kwargs["show_plot"])
+
+    def test_visualisation_method_forwards_all_options(self):
+        axis = object()
+        subsets = {"first": 0, "second": 1}
+        with patch("EasySceneGraphFusion.visualisation.visualise") as render:
+            self.graph.visualise(
+                False, False, SceneGraphShape.MULTIPARTITE, subsets, axis, False
+            )
+
+        render.assert_called_once_with(
+            self.graph, node_labels=False, edge_labels=False,
+            shape=SceneGraphShape.MULTIPARTITE, subsets=subsets, axis=axis, show_plot=False,
+        )
+
+    def test_standalone_visualisation_renders_on_requested_axis(self):
+        figure, axis = plt.subplots()
+        self.addCleanup(plt.close, figure)
+        with patch("EasySceneGraphFusion.visualisation.plt.show") as show:
+            visualise(self.graph, axis=axis, show_plot=False)
+            figure.canvas.draw()
+        self.assertTrue(axis.collections)
+        self.assertIn("dog", [text.get_text() for text in axis.texts])
+        show.assert_not_called()
+
+    def test_standalone_visualisation_can_hide_labels_and_show_plot(self):
+        figure, axis = plt.subplots()
+        self.addCleanup(plt.close, figure)
+        with patch("EasySceneGraphFusion.visualisation.plt.show") as show:
+            visualise(
+                self.graph, node_labels=False, edge_labels=False,
+                shape=SceneGraphShape.RANDOM, axis=axis,
+            )
+            figure.canvas.draw()
+        self.assertTrue(axis.collections)
+        self.assertFalse(axis.texts)
+        show.assert_called_once_with()
 
 
 if __name__ == "__main__":

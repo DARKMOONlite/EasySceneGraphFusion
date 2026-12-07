@@ -1,89 +1,20 @@
 """Overlay a canonical scene graph's bounding boxes and relationships on an image.
 
 Usage:
-    python scene_graph_project/scene_graph_fusion/overlay_scene_graph.py GRAPH OUTPUT [--images IMAGE_ROOT]
+    python -m EasySceneGraphFusion.cli.overlay GRAPH OUTPUT [--images IMAGE_ROOT]
 """
 
 from __future__ import annotations
 
-import math
 from argparse import ArgumentParser
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 from EasySceneGraphFusion.fusion import SceneGraph, load_scene_graph_json
+from EasySceneGraphFusion.visualisation import overlay
 
-PALETTE = (
-    (255, 80, 80),
-    (80, 160, 255),
-    (80, 220, 80),
-    (255, 180, 0),
-    (200, 80, 255),
-    (0, 210, 210),
-    (255, 255, 80),
-    (255, 100, 180),
-)
-EDGE_COLOUR = (255, 255, 100)
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".webp"}
-
-
-def _text_size(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont) -> tuple[int, int]:
-    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
-    return right - left, bottom - top
-
-
-def _arrow(draw: ImageDraw.ImageDraw, start: tuple[float, float], end: tuple[float, float]) -> None:
-    draw.line((start, end), fill=EDGE_COLOUR, width=2)
-    dx, dy = end[0] - start[0], end[1] - start[1]
-    length = math.hypot(dx, dy)
-    if not length:
-        return
-    unit_x, unit_y = dx / length, dy / length
-    base_x, base_y = end[0] - 10 * unit_x, end[1] - 10 * unit_y
-    perpendicular_x, perpendicular_y = -4 * unit_y, 4 * unit_x
-    draw.polygon(
-        (end, (base_x + perpendicular_x, base_y + perpendicular_y),
-         (base_x - perpendicular_x, base_y - perpendicular_y)),
-        fill=EDGE_COLOUR,
-    )
-
-
-def overlay(graph: SceneGraph, image: Image.Image, font_size: int = 14) -> Image.Image:
-    """Return *image* annotated with every object that has a bounding box."""
-    result = image.convert("RGB")
-    draw = ImageDraw.Draw(result)
-    try:
-        font = ImageFont.truetype("DejaVuSans.ttf", font_size)
-    except OSError:
-        font = ImageFont.load_default()
-    objects = [(obj, PALETTE[index % len(PALETTE)])
-               for index, obj in enumerate(graph.objects.values()) if obj.bbox]
-    by_uid = {obj.uid: obj for obj, _ in objects}
-
-    for relationship in graph.relationships.values():
-        subject = by_uid.get(relationship.subject_uid)
-        object_ = by_uid.get(relationship.object_uid)
-        if not subject or not object_:
-            continue
-        start, end = subject.bbox.centre, object_.bbox.centre
-        _arrow(draw, start, end)
-        label = relationship.predicate
-        width, height = _text_size(draw, label, font)
-        x, y = (start[0] + end[0]) / 2, (start[1] + end[1]) / 2
-        draw.rectangle((x - 1, y - 1, x + width + 2, y + height + 2), fill="black")
-        draw.text((x, y), label, fill=EDGE_COLOUR, font=font)
-
-    for object_, colour in objects:
-        box = object_.bbox
-        draw.rectangle((box.x_min, box.y_min, box.x_max, box.y_max), outline=colour, width=2)
-        label = object_.label
-        width, height = _text_size(draw, label, font)
-        x, y = box.x_min, max(0, box.y_min - height - 3)
-        draw.rectangle((x - 1, y - 1, x + width + 2, y + height + 2), fill="black")
-        draw.text((x, y), label, fill=colour, font=font)
-
-    return result
 
 
 def image_for_graph(graph_path: Path, image_root: Path) -> Path:
@@ -122,9 +53,13 @@ def main() -> None:
     except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))
 
-    annotated = overlay(
-        load_scene_graph_json(args.graph), Image.open(image_path), args.font_size
-    )
+    if args.output.resolve() == image_path.resolve() or (
+        args.output.exists() and args.output.samefile(image_path)
+    ):
+        parser.error("output must not overwrite the source image")
+
+    with Image.open(image_path) as image:
+        annotated = overlay(load_scene_graph_json(args.graph), image, args.font_size)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     annotated.save(args.output)
 

@@ -8,15 +8,23 @@ standardisation and merging.
 from __future__ import annotations
 
 import copy
+
 from enum import Enum
-from random import random
 import json
 import uuid
 from dataclasses import dataclass, field
 from matplotlib.axes import Axes
 import networkx as nx
-import matplotlib.pyplot as plt
 from numpy import shape
+
+
+
+
+class SceneGraphShape(Enum):
+    SPRING = nx.spring_layout
+    SPIRAL = nx.spiral_layout
+    RANDOM = nx.random_layout
+    MULTIPARTITE = nx.multipartite_layout
 
 
 class SceneGraphJsonEncoder(json.JSONEncoder):
@@ -148,11 +156,7 @@ class Relationship:
         self.predicate = self.predicate.strip().lower()
 
 
-class SceneGraphShape(Enum):
-    SPRING = nx.spring_layout
-    SPIRAL = nx.spiral_layout
-    RANDOM = nx.random_layout
-    MULTIPARTITE = nx.multipartite_layout
+
 
 @dataclass
 class SceneGraph:
@@ -246,50 +250,13 @@ class SceneGraph:
     def visualise(self,
             node_labels:bool=True,
             edge_labels:bool=True,
-            shape:SceneGraphShape=SceneGraphShape.SPRING,
+            shape:SceneGraphShape=SceneGraphShape.SPRING, # type: ignore
             subsets:dict[str,int]|None=None, # necessary for multipartite layout, ignored otherwise
             axis:Axes|None=None,
             show_plot:bool=True):
-        G = nx.Graph()
-        for obj in self.objects.values():
-            G.add_node(obj.uid,label=obj.label)
-        for rel in self.relationships.values():
-            G.add_edge(rel.subject_uid,rel.object_uid,label=rel.predicate)
-        
-        self._draw_network(network=G,
-                    and_edge_labels=edge_labels,
-                    and_node_labels=node_labels,
-                    shape=shape,
-                    subsets=subsets,
-                    axis=axis,
-                    show_plot=show_plot
-                    )
-    
-    def _draw_network(self,
-            network:nx.Graph,
-            and_node_labels:bool=True,
-            and_edge_labels:bool=True,
-            shape:SceneGraphShape=SceneGraphShape.SPRING,
-            subsets:dict[str,int]|None=None,
-            axis:Axes|None=None,
-            show_plot:bool=True):
-        
-        colours:list[tuple] = []
-        for _ in range(len(network.nodes)):
-            colours.append((random()*0.8,random(),random()))
-        if shape == SceneGraphShape.RANDOM or shape == SceneGraphShape.SPRING or shape == SceneGraphShape.SPIRAL:
-            layout = shape(G=network,seed=0)
-        if shape == SceneGraphShape.MULTIPARTITE:
-            layout = shape(network,subset_key=subsets)
-        nx.draw(G=network,pos=layout,ax=axis,node_color=colours)
-        if and_node_labels:
-            nx.draw_networkx_labels(G=network,pos=layout,labels=nx.get_node_attributes(network,'label'),ax=axis)
-        if and_edge_labels:
-            nx.draw_networkx_edge_labels(G=network,pos=layout,
-                                        edge_labels=nx.get_edge_attributes(network,'label'),font_size=5,
-                                        ax=axis)
-        if show_plot:
-            plt.show()
+        from EasySceneGraphFusion.visualisation import visualise
+
+        return visualise( self, node_labels=node_labels, edge_labels=edge_labels, shape=shape, subsets=subsets, axis=axis, show_plot=show_plot)
 
     @classmethod
     def merge(cls, graphs: list[SceneGraph]) -> SceneGraph:

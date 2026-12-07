@@ -21,6 +21,8 @@ dependencies = [
 nuscenes = [
     "nuscenes-devkit @ git+https://github.com/DARKMOONlite/nuscenes-devkit-numpy2.0.0",
 ]
+nltk=["nltk"]
+fasttext=["fasttext"]
 [project.scripts]
 filter-scene-graphs = "EasySceneGraphFusion.cli.filter:main"
 [tool.setuptools.packages.find]

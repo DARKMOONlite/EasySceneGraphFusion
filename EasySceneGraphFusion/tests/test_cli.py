@@ -1,22 +1,24 @@
 import importlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from argparse import Namespace
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from EasySceneGraphFusion.cli.compare import compare_paths
 from EasySceneGraphFusion.cli.filter import process_folder
 from EasySceneGraphFusion.cli.fuse import main as fuse
-from EasySceneGraphFusion.cli.overlay import overlay
+from EasySceneGraphFusion.cli.overlay import main as overlay_main
+from EasySceneGraphFusion.visualisation import overlay
 from EasySceneGraphFusion.fusion import (
     Relationship,
     SceneGraph,
@@ -197,6 +199,80 @@ class CliCompatibilityTests(unittest.TestCase):
         self.assertNotEqual(result.getpixel((5, 25)), (255, 255, 255))
         self.assertNotEqual(result.getpixel((30, 30)), (255, 255, 255))
         self.assertEqual(image.getpixel((5, 25)), (255, 255, 255))
+
+    def test_overlay_keeps_parallel_predicates_in_one_label(self):
+        graph = load_scene_graph_json(self.write_graph_path())
+        relationship = next(iter(graph.relationships.values()))
+        extra = graph.add_relationship(Relationship(
+            relationship.subject_uid, "in", relationship.object_uid
+        ))
+        image = Image.new("RGB", (200, 100), "white")
+        with patch.object(ImageDraw.ImageDraw, "text", autospec=True) as text:
+            overlay(graph, image)
+        labels = [call.args[2] for call in text.call_args_list]
+        self.assertIn("above, in", labels)
+        self.assertNotIn("above", labels)
+        self.assertNotIn("in", labels)
+
+        both = overlay(graph, image)
+        graph.remove_relationship(extra.uid)
+        self.assertNotEqual(both.tobytes(), overlay(graph, image).tobytes())
+
+    def test_overlay_backgrounds_contain_object_and_relationship_text(self):
+        graph = load_scene_graph_json(self.write_graph_path())
+        next(iter(graph.objects.values())).label = "person"
+        image = Image.new("RGB", (200, 100), "white")
+        draw = ImageDraw.Draw(image)
+        with patch("EasySceneGraphFusion.visualisation.ImageDraw.Draw", return_value=draw):
+            with patch.object(draw, "rectangle", wraps=draw.rectangle) as rectangle:
+                with patch.object(draw, "text", wraps=draw.text) as text:
+                    overlay(graph, image)
+        backgrounds = [
+            call.args[0] for call in rectangle.call_args_list
+            if call.kwargs.get("fill") == "black"
+        ]
+        self.assertEqual(len(backgrounds), len(text.call_args_list))
+        for background, call in zip(backgrounds, text.call_args_list):
+            with self.subTest(label=call.args[1]):
+                left, top, right, bottom = draw.textbbox(
+                    call.args[0], call.args[1], font=call.kwargs["font"]
+                )
+                self.assertLessEqual(background[0], left)
+                self.assertLessEqual(background[1], top)
+                self.assertGreaterEqual(background[2], right)
+                self.assertGreaterEqual(background[3], bottom)
+
+    def test_overlay_cli_rejects_source_image_and_aliases(self):
+        graph_path = self.write_graph_path()
+        image_path = self.root / "frame.png"
+        Image.new("RGB", (64, 64), "white").save(image_path)
+        original = image_path.read_bytes()
+        symlink = self.root / "alias.png"
+        symlink.symlink_to(image_path)
+        hardlink = self.root / "hardlink.png"
+        os.link(image_path, hardlink)
+        for output in (image_path, symlink, hardlink):
+            with self.subTest(output=output):
+                with patch("sys.argv", ["overlay", str(graph_path), str(output)]):
+                    with redirect_stderr(StringIO()) as stderr:
+                        with self.assertRaises(SystemExit) as error:
+                            overlay_main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("output must not overwrite the source image", stderr.getvalue())
+                self.assertEqual(image_path.read_bytes(), original)
+
+    def test_overlay_cli_saves_a_separate_annotated_image(self):
+        graph_path = self.write_graph_path()
+        image_path = self.root / "frame.png"
+        Image.new("RGB", (64, 64), "white").save(image_path)
+        original = image_path.read_bytes()
+        output = self.root / "output" / "annotated.png"
+        with patch("sys.argv", ["overlay", str(graph_path), str(output)]):
+            overlay_main()
+        self.assertEqual(image_path.read_bytes(), original)
+        with Image.open(output) as annotated:
+            self.assertEqual(annotated.size, (64, 64))
+            self.assertNotEqual(annotated.getpixel((5, 25)), (255, 255, 255))
 
     def test_stabilise_tracks_detection_positions_and_exports_compressed_graph(self):
         tracker = Mock()
