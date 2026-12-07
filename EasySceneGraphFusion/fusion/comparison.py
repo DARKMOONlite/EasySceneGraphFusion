@@ -24,9 +24,9 @@ from EasySceneGraphFusion.fusion.wordnet import WuPalmerStandardiser
 class ElementComparison:
     """Counts and Dice similarity for one scene-graph element type."""
 
-    graph_a_count: int
-    graph_b_count: int
-    shared_count: int
+    graph_a_count: int # Number of elements in graph A.
+    graph_b_count: int # Number of elements in graph B.
+    shared_count: int # Number of elements shared between graph A and graph B.
 
     @property
     def only_in_a(self) -> int:
@@ -46,8 +46,8 @@ class ElementComparison:
 class SceneGraphComparison:
     """Object and relationship comparison results."""
 
-    objects: ElementComparison
-    relationships: ElementComparison
+    objects: ElementComparison # Comparison results for objects in the scene graph.
+    relationships: ElementComparison # Comparison results for relationships in the scene graph.
 
     @property
     def overall(self) -> ElementComparison:
@@ -58,7 +58,7 @@ class SceneGraphComparison:
         )
 
     @property
-    def has_differences(self) -> bool:
+    def has_differences(self) -> bool: 
         """Whether either graph has unmatched objects or relationships."""
         return self.overall.similarity != 1.0
 
