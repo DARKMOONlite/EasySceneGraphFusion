@@ -3,7 +3,7 @@ from typing import NamedTuple
 
 from ortools.graph.python import min_cost_flow
 from dataclasses import dataclass
-from EasySceneGraphFusion.base.classes import BoundingBox, SceneGraph, SceneGraphShape,SceneObject,Relationship
+from EasySceneGraphFusion.core.classes import BoundingBox, SceneGraph, SceneGraphShape,SceneObject,Relationship
 from collections import Counter
 import matplotlib.pyplot as plt
 @dataclass

@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from EasySceneGraphFusion.base.classes import BoundingBox, Relationship, SceneGraph, SceneObject
+from .classes import BoundingBox, Relationship, SceneGraph, SceneObject
 
 
 # ---------------------------------------------------------------------------

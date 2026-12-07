@@ -1,15 +1,16 @@
-"""Public API for scene-graph models, standardisation, I/O, and fusion.
+"""Public API for scene-graph matching, comparison, standardisation, and fusion.
 
 Modules:
-    classes: Canonical graphs, objects, relationships, and bounding boxes.
     fusion: Object matching and multi-source scene-graph merging.
-    io: JSON, Visual Genome, and COCO loading and JSON serialisation.
+    matching: Shared pair scoring and one-to-one object matching.
+    comparison: Object and relationship comparison with Dice similarity.
     standardiser: Label normalisation and graph element blacklisting.
     wordnet: WordNet lookup, hierarchy, and semantic similarity helpers.
 """
 
-from .fusion import FusionConfig, ObjectMatch, SceneGraphFusion
-from ..base.io import (
+from .fusion import FusionConfig, SceneGraphFusion
+from .matching import ObjectMatch, match_graphs, match_objects
+from ..core.io import (
     load_coco_detections,
     load_scene_graph_json,
     load_scene_graphs_json,
@@ -17,19 +18,16 @@ from ..base.io import (
     save_scene_graph_json,
     scene_graph_to_dict,
 )
-from ..base.classes import BoundingBox, Relationship, SceneGraph, SceneGraphJsonEncoder, SceneObject, SceneGraphShape
 from .standardiser import Standardiser
+from .comparison import  compare_paths, compare_scene_graphs
 from .wordnet import WuPalmerStandardiser
 
 __all__ = [
-    "BoundingBox",
     "FusionConfig",
     "ObjectMatch",
-    "Relationship",
-    "SceneGraph",
     "SceneGraphFusion",
-    "SceneGraphJsonEncoder",
-    "SceneObject",
+    "match_graphs",
+    "match_objects",
     "Standardiser",
     "WuPalmerStandardiser",
     "load_coco_detections",
@@ -38,4 +36,7 @@ __all__ = [
     "load_visual_genome",
     "save_scene_graph_json",
     "scene_graph_to_dict",
+    "comparison",
+    "compare_paths",
+    "compare_scene_graphs"
 ]

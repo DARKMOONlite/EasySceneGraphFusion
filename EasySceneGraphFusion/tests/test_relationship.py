@@ -1,7 +1,7 @@
 import unittest
 from uuid import uuid4
 
-from EasySceneGraphFusion.base.classes import Relationship
+from EasySceneGraphFusion.core.classes import Relationship
 
 
 class RelationshipTests(unittest.TestCase):

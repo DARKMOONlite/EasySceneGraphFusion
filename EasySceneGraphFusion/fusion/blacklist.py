@@ -1,6 +1,6 @@
 """Blacklist filtering separate from language standardisation."""
 
-from EasySceneGraphFusion.base.classes import SceneGraph
+from EasySceneGraphFusion.core.classes import SceneGraph
 
 
 def blacklist_scene_graph(

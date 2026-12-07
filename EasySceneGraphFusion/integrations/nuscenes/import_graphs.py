@@ -26,11 +26,9 @@ from EasySceneGraphFusion.integrations.nuscenes.geometry import (
 from EasySceneGraphFusion.fusion import (
     FusionConfig,
     ObjectMatch,
-    SceneGraph,
     SceneGraphFusion,
-    SceneObject,
-    load_scene_graph_json,
 )
+from EasySceneGraphFusion.core import SceneGraph, SceneObject, load_scene_graph_json
 
 
 

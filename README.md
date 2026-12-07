@@ -84,11 +84,13 @@ python3 scene_graph_project/cli/view.py {scene graph path}
 
 ## Package layout
 
-- `scene_graph_project.fusion` contains the reusable models, format adapters,
-  standardisation, and graph fusion API.
-- `scene_graph_project.temporal` contains cross-frame tracking.
-- `scene_graph_project.cli` contains command-line workflows.
-- `scene_graph_project.integrations.nuscenes` contains NuScenes-specific
+- `EasySceneGraphFusion.core` contains the canonical models, format adapters,
+  JSON I/O, and visualisation (`visualise_graph` and `overlay_graph`).
+- `EasySceneGraphFusion.fusion` contains standardisation, matching, comparison,
+  and graph fusion.
+- `EasySceneGraphFusion.temporal` contains cross-frame tracking.
+- `EasySceneGraphFusion.cli` contains command-line workflows.
+- `EasySceneGraphFusion.integrations.nuscenes` contains NuScenes-specific
   utilities and orchestration.
 
 The former `scene_graph_project.scene_graph_fusion` paths remain as

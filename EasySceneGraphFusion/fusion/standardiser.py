@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from uuid import UUID
 from sortedcontainers import SortedSet
 import spacy
-from EasySceneGraphFusion.base.classes import SceneGraph
+from EasySceneGraphFusion.core.classes import SceneGraph
 
 class Standardiser(ABC):
     """Normalise object labels and relationship predicates across scene graphs.

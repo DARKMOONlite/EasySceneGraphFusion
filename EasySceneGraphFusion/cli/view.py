@@ -1,5 +1,5 @@
-from EasySceneGraphFusion.base.io import load_scene_graph_json
-from EasySceneGraphFusion.base.classes import SceneGraph
+from EasySceneGraphFusion.core.io import load_scene_graph_json
+from EasySceneGraphFusion.core.classes import SceneGraph
 from argparse import ArgumentParser
 from matplotlib import pyplot as plt
 

@@ -2,7 +2,7 @@ import json
 import unittest
 from uuid import uuid4
 
-from EasySceneGraphFusion.base.classes import SceneGraphJsonEncoder
+from EasySceneGraphFusion.core.classes import SceneGraphJsonEncoder
 
 
 class SceneGraphJsonEncoderTests(unittest.TestCase):

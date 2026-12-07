@@ -11,8 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from EasySceneGraphFusion.fusion import SceneGraph, load_scene_graph_json
-from EasySceneGraphFusion.visualisation import overlay
+from EasySceneGraphFusion.core import SceneGraph, load_scene_graph_json, overlay_graph
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".webp"}
 
@@ -59,7 +58,7 @@ def main() -> None:
         parser.error("output must not overwrite the source image")
 
     with Image.open(image_path) as image:
-        annotated = overlay(load_scene_graph_json(args.graph), image, args.font_size)
+        annotated = overlay_graph(load_scene_graph_json(args.graph), image, args.font_size)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     annotated.save(args.output)
 

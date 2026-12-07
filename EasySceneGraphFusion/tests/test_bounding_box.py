@@ -1,6 +1,6 @@
 import unittest
 
-from EasySceneGraphFusion.base.classes import BoundingBox
+from EasySceneGraphFusion.core.classes import BoundingBox
 
 
 class BoundingBoxTests(unittest.TestCase):

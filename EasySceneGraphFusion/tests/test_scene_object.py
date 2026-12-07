@@ -1,6 +1,6 @@
 import unittest
 
-from EasySceneGraphFusion.base.classes import SceneObject
+from EasySceneGraphFusion.core.classes import SceneObject
 
 
 class SceneObjectTests(unittest.TestCase):

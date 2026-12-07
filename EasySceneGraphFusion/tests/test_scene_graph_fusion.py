@@ -6,14 +6,15 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from EasySceneGraphFusion.base.classes import BoundingBox, Relationship, SceneGraph, SceneObject
+from EasySceneGraphFusion.core.classes import BoundingBox, Relationship, SceneGraph, SceneObject
 from EasySceneGraphFusion.fusion.fusion import FusionConfig, SceneGraphFusion
+from EasySceneGraphFusion.fusion.matching import match_graphs, match_objects
 from EasySceneGraphFusion.fusion.wordnet import WuPalmerStandardiser
 
 
 class SceneGraphFusionTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=0.0))
+        self.enterContext(patch("EasySceneGraphFusion.fusion.matching.wup_confidence", return_value=0.0))
 
     def make_graph(self, number, *, offset=0, confidence=0.8, predicate="on"):
         source = f"source-{number}"
@@ -59,13 +60,20 @@ class SceneGraphFusionTests(unittest.TestCase):
                 fusion = SceneGraphFusion(FusionConfig(
                     require_spatial_overlap=require_overlap, semantic_threshold=semantic_threshold,
                 ))
-                with patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=0.7):
+                with patch("EasySceneGraphFusion.fusion.matching.wup_confidence", return_value=0.7):
+                    self.assertEqual(len(match_graphs(
+                        [first, second], require_spatial_overlap=require_overlap,
+                        semantic_threshold=semantic_threshold,
+                    )), expected)
                     self.assertEqual(len(fusion.match([first, second])), expected)
+                    self.assertEqual(
+                        len(fusion.merge_scene_graphs([first, second]).objects), 2 - expected
+                    )
 
     def test_greedy_matching_is_one_to_one_and_prefers_higher_confidence(self):
         first, second = self.make_graph(1), self.make_graph(2)
         preferred = first.objects_by_label("person")[0]
-        first.add_object(SceneObject("person", bbox=preferred.bbox, confidence=0.1))
+        rejected = first.add_object(SceneObject("person", bbox=preferred.bbox, confidence=0.1))
 
         matches = SceneGraphFusion().match([first, second])
 
@@ -74,6 +82,29 @@ class SceneGraphFusionTests(unittest.TestCase):
         self.assertEqual(len({match.obj_b.uid for match in matches}), 2)
         person_match = next(match for match in matches if match.obj_b.label == "person")
         self.assertIs(person_match.obj_a, preferred)
+        direct_matches, unmatched = match_objects(
+            list(second.objects.values()), list(first.objects.values())
+        )
+        self.assertEqual(len(direct_matches), 2)
+        self.assertEqual(unmatched, [rejected])
+
+    def test_shared_matching_preserves_empty_and_multigraph_pairwise_results(self):
+        graphs = [self.make_graph(number) for number in range(3)]
+        self.assertEqual(match_graphs([]), [])
+        self.assertEqual(match_graphs(graphs[:1]), [])
+
+        matches = match_graphs(graphs)
+
+        self.assertEqual(len(matches), 6)
+        self.assertEqual(
+            {(match.obj_a.scene_graph_id, match.obj_b.scene_graph_id) for match in matches},
+            {
+                (graphs[0].scene_graph_id, graphs[1].scene_graph_id),
+                (graphs[0].scene_graph_id, graphs[2].scene_graph_id),
+                (graphs[1].scene_graph_id, graphs[2].scene_graph_id),
+            },
+        )
+        self.assertEqual(matches, SceneGraphFusion().match(graphs))
 
     def test_fusion_merges_metadata_remaps_edges_and_leaves_inputs_unchanged(self):
         graphs = [
@@ -189,7 +220,7 @@ class SceneGraphFusionTests(unittest.TestCase):
                 fusion = SceneGraphFusion(FusionConfig(
                     relationship_merge_mode="wupalmer", relationship_semantic_threshold=0.8,
                 ))
-                with patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=similarity):
+                with patch("EasySceneGraphFusion.fusion.matching.wup_confidence", return_value=similarity):
                     merged = fusion.merge_scene_graphs(graphs)
 
                 self.assertEqual(len(merged.relationships), expected_count)
@@ -281,7 +312,7 @@ class SceneGraphFusionTests(unittest.TestCase):
         ))
         fusion = SceneGraphFusion(FusionConfig(relationship_merge_mode="wupalmer"))
 
-        with patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=1.0):
+        with patch("EasySceneGraphFusion.fusion.matching.wup_confidence", return_value=1.0):
             merged = fusion.merge_scene_graphs([first, second])
 
         self.assertEqual(len(merged.relationships), 2)

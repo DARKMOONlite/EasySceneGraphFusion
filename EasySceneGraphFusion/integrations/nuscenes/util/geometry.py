@@ -16,7 +16,7 @@ from tqdm import tqdm
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from PIL import Image
-from EasySceneGraphFusion.fusion import load_scene_graph_json, SceneGraph, BoundingBox, SceneObject
+from EasySceneGraphFusion.core import load_scene_graph_json, SceneGraph, BoundingBox, SceneObject
 
 
 class CAMERA_CHANNELS(enum.Enum):

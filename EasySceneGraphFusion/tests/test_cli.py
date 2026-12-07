@@ -14,20 +14,21 @@ from unittest.mock import Mock, patch
 import numpy as np
 from PIL import Image, ImageDraw
 
-from EasySceneGraphFusion.cli.compare import compare_paths
+from EasySceneGraphFusion.cli.compare import main as compare_main
+from EasySceneGraphFusion.fusion.comparison import compare_paths, compare_scene_graphs
 from EasySceneGraphFusion.cli.filter import process_folder
 from EasySceneGraphFusion.cli.fuse import main as fuse
 from EasySceneGraphFusion.cli.overlay import main as overlay_main
-from EasySceneGraphFusion.visualisation import overlay
-from EasySceneGraphFusion.fusion import (
+from EasySceneGraphFusion.core import (
+    BoundingBox,
     Relationship,
     SceneGraph,
-    SceneGraphFusion,
     SceneObject,
-    WuPalmerStandardiser,
     load_scene_graph_json,
     scene_graph_to_dict,
 )
+from EasySceneGraphFusion.core.visualisation import overlay_graph
+from EasySceneGraphFusion.fusion import SceneGraphFusion, WuPalmerStandardiser
 
 
 class CliCompatibilityTests(unittest.TestCase):
@@ -38,7 +39,7 @@ class CliCompatibilityTests(unittest.TestCase):
         nlp = lambda text: [SimpleNamespace(lemma_=word) for word in text.split()]
         self.enterContext(patch("EasySceneGraphFusion.fusion.standardiser.spacy.load", return_value=nlp))
         self.enterContext(patch("EasySceneGraphFusion.fusion.wordnet.wup_confidence", return_value=0.0))
-        self.enterContext(patch("EasySceneGraphFusion.fusion.fusion.wup_confidence", return_value=0.0))
+        self.enterContext(patch("EasySceneGraphFusion.fusion.matching.wup_confidence", return_value=0.0))
 
     def write_graph(self, path, *, label="man"):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -145,12 +146,100 @@ class CliCompatibilityTests(unittest.TestCase):
         standardiser = WuPalmerStandardiser()
         standardiser.set_forced_synonym_maps({"man": "person", "bike": "bicycle"}, {"above": "on"})
 
-        result = compare_paths(path_a, path_b, standardiser, SceneGraphFusion())
+        result = compare_paths(path_a, path_b, standardiser)
 
         self.assertEqual(result.matched_count, 1)
         self.assertEqual(result.comparison.objects.shared_count, 2)
         self.assertEqual(result.comparison.relationships.shared_count, 1)
         self.assertEqual(result.changed_count, 0)
+
+    def test_comparison_api_counts_duplicate_and_directed_relationships(self):
+        path = self.write_graph_path()
+        graph_a = load_scene_graph_json(path)
+        graph_b = load_scene_graph_json(path)
+        edge_a = next(iter(graph_a.relationships.values()))
+        edge_b = next(iter(graph_b.relationships.values()))
+        graph_a.add_relationship(Relationship(
+            edge_a.subject_uid, edge_a.predicate, edge_a.object_uid
+        ))
+        graph_b.add_relationship(Relationship(
+            edge_b.object_uid, edge_b.predicate, edge_b.subject_uid
+        ))
+
+        result = compare_scene_graphs(graph_a, graph_b)
+
+        self.assertEqual(result.objects.shared_count, 2)
+        self.assertEqual(result.relationships.shared_count, 1)
+        self.assertEqual(result.relationships.only_in_a, 1)
+        self.assertEqual(result.relationships.only_in_b, 1)
+        self.assertEqual(result.overall.similarity, 0.75)
+
+    def test_comparison_api_accepts_matching_thresholds_without_a_fusion_engine(self):
+        cases = (
+            ("overlap accepted", BoundingBox(5, 0, 15, 10), 0.3, 0.7, True, 1),
+            ("overlap rejected", BoundingBox(5, 0, 15, 10), 0.4, 0.7, True, 0),
+            ("semantic rejected", BoundingBox(0, 0, 10, 10), 0.3, 0.71, True, 0),
+            ("overlap disabled", BoundingBox(20, 0, 30, 10), 0.3, 0.7, False, 1),
+            ("missing box", None, 0.3, 0.7, True, 1),
+        )
+        for name, bbox, iou, semantic, overlap, expected in cases:
+            with self.subTest(name=name):
+                first, second = SceneGraph("frame"), SceneGraph("frame")
+                first.add_object(SceneObject("dog", bbox=BoundingBox(0, 0, 10, 10)))
+                second.add_object(SceneObject("hound", bbox=bbox))
+                with patch("EasySceneGraphFusion.fusion.matching.wup_confidence", return_value=0.7):
+                    result = compare_scene_graphs(
+                        first, second, iou_threshold=iou, semantic_threshold=semantic,
+                        require_spatial_overlap=overlap,
+                    )
+                self.assertEqual(result.objects.shared_count, expected)
+
+    def test_comparison_api_matches_relative_paths_and_counts_unique_files(self):
+        root_a, root_b = self.root / "a", self.root / "b"
+        self.write_graph(root_a / "nested" / "frame.json")
+        self.write_graph(root_b / "nested" / "frame.json")
+        self.write_graph(root_a / "a-only.json")
+        self.write_graph(root_b / "b-only.json")
+
+        result = compare_paths(
+            root_a, root_b, WuPalmerStandardiser()
+        )
+
+        self.assertEqual(result.matched_count, 1)
+        self.assertEqual(result.graph_a_only_count, 1)
+        self.assertEqual(result.graph_b_only_count, 1)
+        self.assertEqual(result.changed_count, 0)
+        self.assertEqual(result.comparison.overall.similarity, 1.0)
+
+    def test_compare_cli_uses_comparison_api_and_prints_results(self):
+        path_a, path_b = self.root / "a.json", self.root / "b.json"
+        self.write_graph(path_a)
+        self.write_graph(path_b, label="person")
+        with patch("EasySceneGraphFusion.cli.compare.install_wordnet"):
+            with patch("sys.argv", ["compare", str(path_a), str(path_b)]):
+                with redirect_stdout(StringIO()) as output:
+                    compare_main()
+
+        self.assertIn("Matched scene graphs: 1", output.getvalue())
+        self.assertIn("Scene graphs with differences: 0", output.getvalue())
+        self.assertIn("| Overall | 3 | 3 | 3 | 0 | 0 | 100.0% |", output.getvalue())
+
+    def test_compare_cli_passes_iou_threshold_to_shared_matching(self):
+        path_a, path_b = self.root / "a.json", self.root / "b.json"
+        self.write_graph(path_a)
+        data = self.write_graph(path_b)
+        data["objects"][0]["bbox"] = [10, 15, 30, 45]
+        path_b.write_text(json.dumps(data))
+        with patch("EasySceneGraphFusion.cli.compare.install_wordnet"):
+            with patch("sys.argv", [
+                "compare", str(path_a), str(path_b), "--iou-threshold", "0.9",
+            ]):
+                with redirect_stdout(StringIO()) as output:
+                    compare_main()
+
+        self.assertIn("Scene graphs with differences: 1", output.getvalue())
+        self.assertIn("| Objects | 2 | 2 | 1 | 1 | 1 | 50.0% |", output.getvalue())
+        self.assertIn("| Relationships | 1 | 1 | 0 | 1 | 1 | 0.0% |", output.getvalue())
 
     def test_fusion_cli_writes_reloadable_dictionary_backed_graph(self):
         folders = [self.root / name for name in ("source-a", "source-b")]
@@ -193,7 +282,7 @@ class CliCompatibilityTests(unittest.TestCase):
         graph = load_scene_graph_json(self.write_graph_path())
         image = Image.new("RGB", (64, 64), "white")
 
-        result = overlay(graph, image)
+        result = overlay_graph(graph, image)
 
         self.assertEqual(result.size, image.size)
         self.assertNotEqual(result.getpixel((5, 25)), (255, 255, 255))
@@ -208,25 +297,25 @@ class CliCompatibilityTests(unittest.TestCase):
         ))
         image = Image.new("RGB", (200, 100), "white")
         with patch.object(ImageDraw.ImageDraw, "text", autospec=True) as text:
-            overlay(graph, image)
+            overlay_graph(graph, image)
         labels = [call.args[2] for call in text.call_args_list]
         self.assertIn("above, in", labels)
         self.assertNotIn("above", labels)
         self.assertNotIn("in", labels)
 
-        both = overlay(graph, image)
+        both = overlay_graph(graph, image)
         graph.remove_relationship(extra.uid)
-        self.assertNotEqual(both.tobytes(), overlay(graph, image).tobytes())
+        self.assertNotEqual(both.tobytes(), overlay_graph(graph, image).tobytes())
 
     def test_overlay_backgrounds_contain_object_and_relationship_text(self):
         graph = load_scene_graph_json(self.write_graph_path())
         next(iter(graph.objects.values())).label = "person"
         image = Image.new("RGB", (200, 100), "white")
         draw = ImageDraw.Draw(image)
-        with patch("EasySceneGraphFusion.visualisation.ImageDraw.Draw", return_value=draw):
+        with patch("EasySceneGraphFusion.core.visualisation.ImageDraw.Draw", return_value=draw):
             with patch.object(draw, "rectangle", wraps=draw.rectangle) as rectangle:
                 with patch.object(draw, "text", wraps=draw.text) as text:
-                    overlay(graph, image)
+                    overlay_graph(graph, image)
         backgrounds = [
             call.args[0] for call in rectangle.call_args_list
             if call.kwargs.get("fill") == "black"

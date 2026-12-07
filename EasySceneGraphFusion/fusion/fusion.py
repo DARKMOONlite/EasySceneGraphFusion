@@ -14,13 +14,15 @@ The fusion pipeline:
 
 from __future__ import annotations
 
-from math import sqrt
 from dataclasses import astuple, dataclass, field, replace
 from typing import Callable, Hashable, Literal
 from uuid import UUID
 
-from EasySceneGraphFusion.base.classes import BoundingBox, Relationship, SceneGraph, SceneObject
-from EasySceneGraphFusion.fusion.wordnet import WordNetType, wup_confidence
+from EasySceneGraphFusion.core.classes import BoundingBox, Relationship, SceneGraph, SceneObject
+from EasySceneGraphFusion.fusion.matching import (
+    ObjectMatch, match_graphs, score_object_pair, semantic_similarity,
+)
+from EasySceneGraphFusion.fusion.wordnet import WordNetType
 from scipy.cluster.hierarchy import DisjointSet
 # ---------------------------------------------------------------------------
 # Configuration
@@ -62,41 +64,6 @@ class FusionConfig:
 
 
 # ---------------------------------------------------------------------------
-# Match result
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class ObjectMatch:
-    """A pair of objects from different sources that were matched."""
-
-    obj_a: SceneObject
-    obj_b: SceneObject
-    iou: float
-    semantic_score: float # semantic similarity
-    
-    
-
-    def equals(self,other:ObjectMatch) -> bool:
-        """True if this match tracks the same base object as *other*."""
-        result:bool = \
-        self.obj_a.uid == other.obj_a.uid or \
-        self.obj_b.uid == other.obj_b.uid  
-        
-        return result
-    
-    def confidence(self) -> float:
-        #TODO: include the confidences of the objects themselves
-        """Return a combined confidence score for this match."""
-        return self._confidence(self.obj_a,self.obj_b,self.iou,self.semantic_score)
-    @staticmethod
-    def _confidence(obj1,obj2,iou,semantic_score) -> float:
-        """Return a combined confidence score for this match."""
-        return sqrt(obj1.confidence * obj2.confidence) * (iou + semantic_score) / 2.0
-
-
-
-# ---------------------------------------------------------------------------
 # Fusion engine
 # ---------------------------------------------------------------------------
 
@@ -113,19 +80,11 @@ class SceneGraphFusion :
 
     def match(self, graphs: list[SceneGraph]) -> list[ObjectMatch]:
         """Find matches between objects in multiple scene graphs."""
-        if not graphs:
-            return []
-        if len(graphs) == 1:
-            return []
-
-        all_matches: list[ObjectMatch] = []
-        for i in range(len(graphs) - 1):
-            for j in range(i + 1, len(graphs)):
-                matches, _ = self._match_objects(
-                    list(graphs[i].objects.values()), list(graphs[j].objects.values())
-                )
-                all_matches.extend(matches)
-        return all_matches
+        return match_graphs(
+            graphs, iou_threshold=self.config.iou_threshold,
+            semantic_threshold=self.config.semantic_threshold,
+            require_spatial_overlap=self.config.require_spatial_overlap,
+        )
     # ------------------------------------------------------------------
     # Multi-graph merge
     # ------------------------------------------------------------------
@@ -145,16 +104,13 @@ class SceneGraphFusion :
                 # An object can only be merged with objects from other inputs.
                 if obj_a.scene_graph_id == obj_b.scene_graph_id:
                     continue
-                iou = self._compute_iou(obj_a, obj_b)
-                semantic_score = self._semantic_similarity(obj_a, obj_b)
-                spatial_ok = (
-                    not self.config.require_spatial_overlap
-                    or iou >= self.config.iou_threshold
-                    or obj_a.bbox is None
-                    or obj_b.bbox is None
+                candidate = score_object_pair(
+                    obj_a, obj_b, iou_threshold=self.config.iou_threshold,
+                    semantic_threshold=self.config.semantic_threshold,
+                    require_spatial_overlap=self.config.require_spatial_overlap,
                 )
-                if spatial_ok and semantic_score >= self.config.semantic_threshold:
-                    candidates.append((ObjectMatch._confidence(obj_a, obj_b, iou, semantic_score), obj_a, obj_b))
+                if candidate is not None:
+                    candidates.append((candidate.confidence(), obj_a, obj_b))
 
 
         #? sorts first by the score, then by the object attributes to ensure deterministic ordering. This is important for reproducibility and consistency across runs.
@@ -280,7 +236,7 @@ class SceneGraphFusion :
             for other_index, other in enumerate(relationships[index + 1:], index + 1):
                 if relationship.scene_graph_id == other.scene_graph_id:
                     continue
-                similarity = self._semantic_similarity(relationship, other, WordNetType.VERB)
+                similarity = semantic_similarity(relationship, other, WordNetType.VERB)
                 if similarity >= self.config.relationship_semantic_threshold:
                     candidates.append((similarity, index, other_index))
 
@@ -312,86 +268,9 @@ class SceneGraphFusion :
         )
 
     # ------------------------------------------------------------------
-    # Object matching
-    # ------------------------------------------------------------------
-
-    def _match_objects(
-        self,
-        base_objects: list[SceneObject],
-        incoming_objects: list[SceneObject],
-    ) -> tuple[list[ObjectMatch], list[SceneObject]]:
-        """Find best matches between base and incoming objects.
-
-        Returns (matches, unmatched_incoming).  Uses a greedy best-first
-        strategy: score every pair, then greedily pick the highest-scoring
-        pair that hasn't been claimed yet.
-        """
-        candidates: list[ObjectMatch] = []
-
-        for inc_obj in incoming_objects:
-            for base_obj in base_objects:
-                iou = self._compute_iou(base_obj, inc_obj)
-                sem = self._semantic_similarity(base_obj, inc_obj)
-
-                spatial_ok = (
-                    not self.config.require_spatial_overlap
-                    or iou >= self.config.iou_threshold
-                    # Allow match when either side has no bbox
-                    or base_obj.bbox is None
-                    or inc_obj.bbox is None
-                )
-                semantic_ok = sem >= self.config.semantic_threshold
-
-                if spatial_ok and semantic_ok:
-                    candidates.append(ObjectMatch(base_obj, inc_obj, iou, sem))
-
-        # greedy matching — highest combined score first
-        candidates.sort(key=lambda m: m.confidence(), reverse=True)
-        used_base: set[UUID] = set()
-        used_incoming: set[UUID] = set()
-        matches: list[ObjectMatch] = []
-
-        for cand in candidates:
-            if cand.obj_a.uid in used_base or cand.obj_b.uid in used_incoming:
-                continue
-            matches.append(cand)
-            used_base.add(cand.obj_a.uid)
-            used_incoming.add(cand.obj_b.uid)
-
-        unmatched = [o for o in incoming_objects if o.uid not in used_incoming]
-        return matches, unmatched
-
-    # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _compute_iou(a: SceneObject, b: SceneObject) -> float:
-        if a.bbox is None or b.bbox is None:
-            return 0.0
-        return a.bbox.iou(b.bbox)
-
-    @staticmethod
-    def _semantic_similarity(a: SceneObject|Relationship, b: SceneObject|Relationship, word_type=WordNetType.NOUN) -> float:
-        """Semantic similarity between two objects' canonical labels.
-
-        Returns 1.0 for an exact label match, else falls back to Wu-Palmer.
-        """
-        if type(a) != type(b):
-            return 0.0
-        if isinstance(a, Relationship) and isinstance(b, Relationship):
-            la = a.predicate
-            lb = b.predicate
-            if la == lb:
-                return 1.0
-            return wup_confidence(la, lb,word_type=word_type)
-        elif isinstance(a, SceneObject) and isinstance(b, SceneObject):
-            la = a.label
-            lb = b.label
-            if la == lb:
-                return 1.0
-            return wup_confidence(la, lb, word_type=word_type)
-        return 0.0
     @staticmethod
     def _merge_bboxes(objects: list[SceneObject]) -> BoundingBox | None:
         """Return the average bounding box of every object that supplies one."""

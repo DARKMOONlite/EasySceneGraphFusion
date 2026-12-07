@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 import cv2
 
-from EasySceneGraphFusion.base.classes import BoundingBox, SceneGraph, SceneObject, Relationship
+from EasySceneGraphFusion.core.classes import BoundingBox, SceneGraph, SceneObject, Relationship
 from EasySceneGraphFusion.temporal.tracking import NodeID
 from EasySceneGraphFusion.temporal.graph import TemporalSceneGraph
 from boxmot.trackers.basetracker import BaseTracker

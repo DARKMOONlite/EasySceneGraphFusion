@@ -254,9 +254,9 @@ class SceneGraph:
             subsets:dict[str,int]|None=None, # necessary for multipartite layout, ignored otherwise
             axis:Axes|None=None,
             show_plot:bool=True):
-        from EasySceneGraphFusion.visualisation import visualise
+        from .visualisation import visualise_graph
 
-        return visualise( self, node_labels=node_labels, edge_labels=edge_labels, shape=shape, subsets=subsets, axis=axis, show_plot=show_plot)
+        return visualise_graph( self, node_labels=node_labels, edge_labels=edge_labels, shape=shape, subsets=subsets, axis=axis, show_plot=show_plot)
 
     @classmethod
     def merge(cls, graphs: list[SceneGraph]) -> SceneGraph:

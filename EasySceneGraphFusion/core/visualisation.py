@@ -11,7 +11,7 @@ import networkx as nx
 from matplotlib.axes import Axes
 from PIL import Image, ImageDraw, ImageFont
 
-from EasySceneGraphFusion.fusion import SceneGraph, SceneGraphShape
+from .classes import SceneGraph, SceneGraphShape
 from enum import Enum
 
 
@@ -28,7 +28,7 @@ PALETTE = (
 EDGE_COLOUR = (255, 255, 100)
 
 
-def visualise(
+def visualise_graph(
     graph: SceneGraph,
     node_labels: bool = True,
     edge_labels: bool = True,
@@ -94,7 +94,7 @@ def _arrow(draw: ImageDraw.ImageDraw, start: tuple[float, float], end: tuple[flo
     )
 
 
-def overlay(graph: SceneGraph, image: Image.Image, font_size: int = 14) -> Image.Image:
+def overlay_graph(graph: SceneGraph, image: Image.Image, font_size: int = 14) -> Image.Image:
     """Return an RGB copy annotated with object boxes and relationships.
 
     Objects without bounding boxes and their relationships are skipped.

@@ -5,13 +5,13 @@ from __future__ import annotations
 from argparse import ArgumentParser
 from pathlib import Path
 
-from EasySceneGraphFusion.fusion import (
+from EasySceneGraphFusion.core import (
     SceneGraph,
-    WuPalmerStandardiser,
     load_scene_graphs_json,
     save_scene_graph_json,
 )
-from EasySceneGraphFusion.base.io import collect_scene_graph_files
+from EasySceneGraphFusion.core.io import collect_scene_graph_files
+from EasySceneGraphFusion.fusion import WuPalmerStandardiser
 from EasySceneGraphFusion.fusion.blacklist import blacklist_scene_graph
 from EasySceneGraphFusion.fusion.wordnet import install_wordnet
 from EasySceneGraphFusion.cli.defaults import OBJECT_BLACKLIST, RELATIONSHIP_BLACKLIST, _DEFAULT_OBJECT_SYNONYMS, _DEFAULT_PREDICATE_SYNONYMS

@@ -2,8 +2,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from EasySceneGraphFusion.base.classes import Relationship, SceneGraph, SceneObject
-from EasySceneGraphFusion.base.io import scene_graph_to_dict
+from EasySceneGraphFusion.core.classes import Relationship, SceneGraph, SceneObject
+from EasySceneGraphFusion.core.io import scene_graph_to_dict
 from EasySceneGraphFusion.fusion.blacklist import blacklist_scene_graph
 from EasySceneGraphFusion.fusion.standardiser import Standardiser
 

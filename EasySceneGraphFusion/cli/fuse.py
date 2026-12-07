@@ -1,9 +1,9 @@
 
 from argparse import ArgumentParser
-from EasySceneGraphFusion.fusion import WuPalmerStandardiser, SceneGraphFusion, FusionConfig, save_scene_graph_json, load_scene_graph_json
-from EasySceneGraphFusion.base.classes import SceneGraph
+from EasySceneGraphFusion.fusion import WuPalmerStandardiser, SceneGraphFusion, FusionConfig
+from EasySceneGraphFusion.core import SceneGraph, save_scene_graph_json, load_scene_graph_json
 from EasySceneGraphFusion.fusion.wordnet import install_wordnet
-from EasySceneGraphFusion.base.io import collect_scene_graph_files
+from EasySceneGraphFusion.core.io import collect_scene_graph_files
 from EasySceneGraphFusion.cli.defaults import _DEFAULT_OBJECT_SYNONYMS, _DEFAULT_PREDICATE_SYNONYMS
 from tqdm import tqdm
 import os

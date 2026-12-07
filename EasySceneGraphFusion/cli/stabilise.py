@@ -10,8 +10,9 @@ from PIL import Image
 
 from EasySceneGraphFusion.cli.defaults import _DEFAULT_OBJECT_SYNONYMS, _DEFAULT_PREDICATE_SYNONYMS
 from EasySceneGraphFusion.cli.overlay import image_for_graph
-from EasySceneGraphFusion.fusion import WuPalmerStandardiser, load_scene_graph_json, save_scene_graph_json
-from EasySceneGraphFusion.base.io import collect_scene_graph_files
+from EasySceneGraphFusion.fusion import WuPalmerStandardiser
+from EasySceneGraphFusion.core import load_scene_graph_json, save_scene_graph_json
+from EasySceneGraphFusion.core.io import collect_scene_graph_files
 from EasySceneGraphFusion.temporal import TemporalStabaliser
 
 

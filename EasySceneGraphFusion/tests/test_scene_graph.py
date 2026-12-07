@@ -6,9 +6,9 @@ from uuid import uuid4
 
 import matplotlib.pyplot as plt
 
-from EasySceneGraphFusion.base.classes import Relationship, SceneGraph, SceneGraphShape, SceneObject
-from EasySceneGraphFusion.base.io import load_scene_graph_json, save_scene_graph_json, scene_graph_to_dict
-from EasySceneGraphFusion.visualisation import visualise
+from EasySceneGraphFusion.core.classes import Relationship, SceneGraph, SceneGraphShape, SceneObject
+from EasySceneGraphFusion.core.io import load_scene_graph_json, save_scene_graph_json, scene_graph_to_dict
+from EasySceneGraphFusion.core.visualisation import visualise_graph
 
 
 class SceneGraphTests(unittest.TestCase):
@@ -161,9 +161,9 @@ class SceneGraphTests(unittest.TestCase):
         self.graph.relationships = {self.forward.uid: self.forward}
         self.dog.label = "hound"
         self.forward.predicate = "on"
-        for render in (visualise, SceneGraph.visualise):
+        for render in (visualise_graph, SceneGraph.visualise):
             with self.subTest(render=render):
-                with patch("EasySceneGraphFusion.visualisation._draw_network") as draw:
+                with patch("EasySceneGraphFusion.core.visualisation._draw_network") as draw:
                     render(self.graph, show_plot=False)
 
                 network = draw.call_args.kwargs["network"]
@@ -174,7 +174,7 @@ class SceneGraphTests(unittest.TestCase):
     def test_visualisation_method_forwards_all_options(self):
         axis = object()
         subsets = {"first": 0, "second": 1}
-        with patch("EasySceneGraphFusion.visualisation.visualise") as render:
+        with patch("EasySceneGraphFusion.core.visualisation.visualise_graph") as render:
             self.graph.visualise(
                 False, False, SceneGraphShape.MULTIPARTITE, subsets, axis, False
             )
@@ -187,8 +187,8 @@ class SceneGraphTests(unittest.TestCase):
     def test_standalone_visualisation_renders_on_requested_axis(self):
         figure, axis = plt.subplots()
         self.addCleanup(plt.close, figure)
-        with patch("EasySceneGraphFusion.visualisation.plt.show") as show:
-            visualise(self.graph, axis=axis, show_plot=False)
+        with patch("EasySceneGraphFusion.core.visualisation.plt.show") as show:
+            visualise_graph(self.graph, axis=axis, show_plot=False)
             figure.canvas.draw()
         self.assertTrue(axis.collections)
         self.assertIn("dog", [text.get_text() for text in axis.texts])
@@ -197,8 +197,8 @@ class SceneGraphTests(unittest.TestCase):
     def test_standalone_visualisation_can_hide_labels_and_show_plot(self):
         figure, axis = plt.subplots()
         self.addCleanup(plt.close, figure)
-        with patch("EasySceneGraphFusion.visualisation.plt.show") as show:
-            visualise(
+        with patch("EasySceneGraphFusion.core.visualisation.plt.show") as show:
+            visualise_graph(
                 self.graph, node_labels=False, edge_labels=False,
                 shape=SceneGraphShape.RANDOM, axis=axis,
             )
