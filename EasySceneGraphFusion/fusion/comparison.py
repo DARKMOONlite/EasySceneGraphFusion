@@ -177,7 +177,7 @@ def compare_scene_graphs(
         if not other:
             continue
         scores = [
-            [distribution_overlap(rel.predicate, candidate.predicate) for candidate in other]
+            [distribution_overlap(rel.predicates, candidate.predicates) for candidate in other]
             for rel in relationships
         ]
         rows, columns = linear_sum_assignment(scores, maximize=True)
