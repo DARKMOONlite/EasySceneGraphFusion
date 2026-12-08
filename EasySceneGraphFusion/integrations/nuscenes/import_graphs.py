@@ -151,7 +151,7 @@ def write_matches_to_db(
             "instance_token": instance_token_by_annotation.get(str(match.obj_b.uid), ""),
             "camera_channel": camera,
             "image": sample.cameras[camera].filename,
-            "scene_graph_label": match.obj_a.label,
+            "scene_graph_label": match.obj_a.best_label,
             "scene_graph_id": str(match.obj_a.original_identifier),
         }
         for camera, matches in matches_per_camera.items()

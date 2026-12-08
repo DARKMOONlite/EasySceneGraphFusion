@@ -48,17 +48,18 @@ def load_scene_graph_json(
         {
           "image_id": "...",
           "objects": [
-            {"name": "dog", "bbox": [x_min, y_min, x_max, y_max],
+            {"label": {"dog": 0.8, "wolf": 0.2}, "bbox": [x_min, y_min, x_max, y_max],
             "attributes": ["brown"], "score": 0.95},
             ...
           ],
           "relationships": [
-            {"subject": "o1", "predicate": "on", "object": "o2", optional: "score": 0.9},
+            {"subject": "o1", "predicate": {"on": 0.7, "above": 0.3}, "object": "o2"},
             ...
           ]
         }
 
-    *bbox* and *attributes* are optional per-object.
+    *bbox* and *attributes* are optional per-object. String labels/predicates
+    remain supported; dictionaries are normalised over supplied candidates.
     """
     data = _read_json(path)
     return _dict_to_scene_graph(data, source=source)
@@ -108,7 +109,7 @@ def load_visual_genome(
             label = names[0] if names else ""
             bbox = _make_bbox_xywh(obj_data) if _has_xywh(obj_data) else None
             attrs = obj_data.get("attributes", [])
-            so = SceneObject(label=label, bbox=bbox, attributes=attrs, source=source)
+            so = SceneObject(labels=label, bbox=bbox, attributes=attrs, source=source)
             id_to_uid[oid] = so.uid
             graph.add_object(so)
 
@@ -119,7 +120,7 @@ def load_visual_genome(
             if subj_id in id_to_uid and obj_id in id_to_uid:
                 graph.add_relationship(Relationship(
                     subject_uid=id_to_uid[subj_id],
-                    predicate=predicate,
+                    predicates=predicate,
                     object_uid=id_to_uid[obj_id],
                     source=source,
                 ))
@@ -168,7 +169,7 @@ def load_coco_detections(
         confidence = float(det.get("score", det.get("confidence", 1.0)))
 
         graphs[img_id].add_object(SceneObject(
-            label=label,
+            labels=label,
             bbox=bbox,
             confidence=confidence,
             source=source,
@@ -198,7 +199,7 @@ def _dict_to_scene_graph(data: dict, source: str = "") -> SceneGraph:
         confidence = float(obj_data.get("score", obj_data.get("confidence", 1.0)))
 
         so = SceneObject(
-            label=label,
+            labels=label,
             original_identifier=iterator,
             bbox=bbox,
             attributes=attrs,
@@ -220,7 +221,7 @@ def _dict_to_scene_graph(data: dict, source: str = "") -> SceneGraph:
             continue
         graph.add_relationship(Relationship(
             subject_uid=subj_uid,
-            predicate=predicate,
+            predicates=predicate,
             object_uid=obj_uid,
             confidence=confidence,
             source=source,
@@ -241,7 +242,7 @@ def scene_graph_to_dict(graph: SceneGraph) -> dict:
         uid_to_id[obj.uid] = oid
         entry: dict = {
             "id": oid,
-            "label": obj.label,
+            "label": obj.labels,
             "confidence": obj.confidence,
             "source": obj.source,
         }
@@ -255,7 +256,7 @@ def scene_graph_to_dict(graph: SceneGraph) -> dict:
     for rel in graph.relationships.values():
         relationships.append({
             "subject_id": uid_to_id.get(rel.subject_uid, rel.subject_uid),
-            "predicate": rel.predicate,
+            "predicate": rel.predicates,
             "object_id": uid_to_id.get(rel.object_uid, rel.object_uid),
             "confidence": rel.confidence,
             "source": rel.source,

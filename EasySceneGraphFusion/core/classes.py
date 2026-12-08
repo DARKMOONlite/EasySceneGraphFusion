@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from matplotlib.axes import Axes
 import networkx as nx
 from numpy import shape
+from .labels import normalise_scores
 
 
 
@@ -108,7 +109,8 @@ class SceneObject:
     """A detected object within a scene graph.
 
     Attributes:
-        label: Class label, updated in-place by the Standardiser.
+        label: Candidate probabilities, updated in-place by the Standardiser.
+            Legacy strings are accepted and converted to one candidate.
         bbox: Bounding box in pixel coordinates (may be ``None`` for
             sources that don't provide spatial info).
         attributes: Free-form attribute strings (colours, materials, …).
@@ -117,7 +119,7 @@ class SceneObject:
         uid: Unique identifier, auto-generated.
         scene_graph_id: Unique identifier of the scene graph this object belongs to. is set when added to a graph
     """
-    label: str
+    labels: dict[str, float]
     original_identifier: int = -1
     bbox: BoundingBox | None = None
     attributes: list[str] = field(default_factory=list)
@@ -126,9 +128,18 @@ class SceneObject:
     uid: uuid.UUID = field(default_factory=uuid.uuid4)
     scene_graph_id: uuid.UUID|None = None 
 
-    def __post_init__(self):
-        self.label = self.label.strip().lower()
+    def __setattr__(self, name, value):
+        if name == "label":
+            value = normalise_scores(value)
+        super().__setattr__(name, value)
 
+    @property
+    def best_label(self) -> str:
+        return min(self.labels, key=lambda label: (-self.labels[label], label))
+
+    def top_k(self, k: int) -> list[tuple[str, float]]:
+        """Return the top-k labels sorted by score (descending)."""
+        return sorted(self.labels.items(), key=lambda item: (-item[1], item[0]))[:k]
 
 @dataclass
 class Relationship:
@@ -136,7 +147,7 @@ class Relationship:
 
     Attributes:
         subject_uid: UID of the subject SceneObject.
-        predicate: Relationship label, updated in-place by the Standardiser.
+        predicate: Candidate probabilities; legacy strings are accepted.
         object_uid: UID of the object SceneObject.
         confidence: Confidence from the source model.
         source: Name of the source that produced this relationship.
@@ -145,16 +156,25 @@ class Relationship:
     """
 
     subject_uid: uuid.UUID
-    predicate: str
+    predicates: dict[str, float]
     object_uid: uuid.UUID
     confidence: float = 1.0
     source: str = ""
     scene_graph_id: uuid.UUID|None = None 
     uid: uuid.UUID = field(default_factory=uuid.uuid4)
 
-    def __post_init__(self):
-        self.predicate = self.predicate.strip().lower()
+    def __setattr__(self, name, value):
+        if name == "predicate":
+            value = normalise_scores(value)
+        super().__setattr__(name, value)
 
+    @property
+    def best_predicate(self) -> str:
+        return min(self.predicates, key=lambda predicate: (-self.predicates[predicate], predicate))
+    def top_k(self, k: int) -> list[tuple[str, float]]:
+        """Return the top-k labels sorted by score (descending)."""
+        return sorted(self.predicates.items(), key=lambda item: (-item[1], item[0]))[:k]
+    
 
 
 
@@ -189,8 +209,8 @@ class SceneGraph:
 
     def objects_by_label(self, label: str) -> list[SceneObject]:
         """Return all objects whose current label matches *label*."""
-        label = label.lower()
-        return [o for o in self.objects.values() if o.label == label]
+        label = label.strip().lower()
+        return [o for o in self.objects.values() if label in o.labels]
 
     def relationships_for(self, uid: str) -> list[Relationship]:
         """Return all relationships where *uid* is subject or object."""
@@ -244,8 +264,8 @@ class SceneGraph:
             "source": self.source,
             "num_objects": len(self.objects),
             "num_relationships": len(self.relationships),
-            "labels": sorted({o.label for o in self.objects.values()}),
-            "predicates": sorted({r.predicate for r in self.relationships.values()}),
+            "labels": sorted({label for o in self.objects.values() for label in o.labels}),
+            "predicates": sorted({predicate for r in self.relationships.values() for predicate in r.predicates}),
         }
     def visualise(self,
             node_labels:bool=True,

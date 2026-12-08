@@ -83,10 +83,10 @@ class CliCompatibilityTests(unittest.TestCase):
         self.assertIs(standardiser.standardise(graph), graph)
 
         self.assertEqual(set(graph.objects), {dog.uid, cat.uid})
-        self.assertEqual(dog.label, "dog")
+        self.assertEqual(dog.labels, {"dog": 1.0})
         self.assertEqual(list(graph.relationships), [relationship.uid])
         self.assertIs(graph.relationships[relationship.uid], relationship)
-        self.assertEqual(relationship.predicate, "near")
+        self.assertEqual(relationship.predicates, {"near": 1.0})
         self.assert_graph_integrity(graph)
 
     def test_standardisation_updates_label_lookups_summary_and_export(self):
@@ -97,11 +97,11 @@ class CliCompatibilityTests(unittest.TestCase):
 
         standardiser.standardise(graph)
 
-        self.assertEqual(dog.label, "dog")
+        self.assertEqual(dog.labels, {"dog": 1.0})
         self.assertEqual(graph.objects_by_label("DOG"), [dog])
         self.assertEqual(graph.objects_by_label("dogs"), [])
         self.assertEqual(graph.to_dict()["labels"], ["dog"])
-        self.assertEqual(scene_graph_to_dict(graph)["objects"][0]["label"], "dog")
+        self.assertEqual(scene_graph_to_dict(graph)["objects"][0]["label"], {"dog": 1.0})
         self.assertEqual(dog.attributes, ["brown"])
 
     def test_filter_blacklists_standardised_object_label(self):
@@ -112,7 +112,7 @@ class CliCompatibilityTests(unittest.TestCase):
         process_folder(self.root / "input", output_root, {"person"}, set())
 
         graph = load_scene_graph_json(output_root / "frame.json")
-        self.assertEqual([obj.label for obj in graph.objects.values()], ["bicycle"])
+        self.assertEqual([obj.best_label for obj in graph.objects.values()], ["bicycle"])
         self.assertFalse(graph.relationships)
         self.assert_graph_integrity(graph)
 
@@ -134,8 +134,8 @@ class CliCompatibilityTests(unittest.TestCase):
         self.assertEqual(count, 2)
         for index in range(2):
             output = json.loads((output_root / "nested" / f"graphs_{index}.json").read_text())
-            self.assertEqual([obj["label"] for obj in output["objects"]], ["person", "bicycle"])
-            self.assertEqual([rel["predicate"] for rel in output["relationships"]], ["on"])
+            self.assertEqual([obj["label"] for obj in output["objects"]], [{"person": 1.0}, {"bicycle": 1.0}])
+            self.assertEqual([rel["predicate"] for rel in output["relationships"]], [{"on": 1.0}])
             self.assertEqual(output["relationships"][0]["subject_id"], "0")
             self.assertEqual(output["relationships"][0]["object_id"], "1")
 
@@ -160,10 +160,10 @@ class CliCompatibilityTests(unittest.TestCase):
         edge_a = next(iter(graph_a.relationships.values()))
         edge_b = next(iter(graph_b.relationships.values()))
         graph_a.add_relationship(Relationship(
-            edge_a.subject_uid, edge_a.predicate, edge_a.object_uid
+            edge_a.subject_uid, edge_a.predicates, edge_a.object_uid
         ))
         graph_b.add_relationship(Relationship(
-            edge_b.object_uid, edge_b.predicate, edge_b.subject_uid
+            edge_b.object_uid, edge_b.predicates, edge_b.subject_uid
         ))
 
         result = compare_scene_graphs(graph_a, graph_b)
@@ -255,7 +255,7 @@ class CliCompatibilityTests(unittest.TestCase):
         graph = load_scene_graph_json(output / "nested" / "frame.json")
         self.assertEqual(len(graph.objects), 2)
         self.assertEqual(len(graph.relationships), 1)
-        self.assertEqual({obj.label for obj in graph.objects.values()}, {"person", "bicycle"})
+        self.assertEqual({obj.best_label for obj in graph.objects.values()}, {"person", "bicycle"})
         self.assert_graph_integrity(graph)
         self.assertEqual(len(scene_graph_to_dict(graph)["relationships"]), 1)
 
@@ -268,7 +268,7 @@ class CliCompatibilityTests(unittest.TestCase):
 
         merged = SceneGraphFusion().merge_scene_graphs([graph])
 
-        self.assertEqual([obj.label for obj in merged.objects.values()], ["person"])
+        self.assertEqual([obj.best_label for obj in merged.objects.values()], ["person"])
         self.assertFalse(merged.relationships)
         self.assert_graph_integrity(graph)
         self.assert_graph_integrity(merged)
@@ -309,7 +309,7 @@ class CliCompatibilityTests(unittest.TestCase):
 
     def test_overlay_backgrounds_contain_object_and_relationship_text(self):
         graph = load_scene_graph_json(self.write_graph_path())
-        next(iter(graph.objects.values())).label = "person"
+        next(iter(graph.objects.values())).labels = "person"
         image = Image.new("RGB", (200, 100), "white")
         draw = ImageDraw.Draw(image)
         with patch("EasySceneGraphFusion.core.visualisation.ImageDraw.Draw", return_value=draw):
@@ -395,7 +395,7 @@ class CliCompatibilityTests(unittest.TestCase):
         graph = load_scene_graph_json(output)
         self.assertEqual(len(graph.objects), 2)
         self.assertEqual(len(graph.relationships), 1)
-        self.assertEqual({obj.label for obj in graph.objects.values()}, {"person", "bicycle"})
+        self.assertEqual({obj.best_label for obj in graph.objects.values()}, {"person", "bicycle"})
         # self.assertEqual(
         #     tracking.NetworkFlow._label_penalty(SceneObject("person"), SceneObject("person")), 0.0
         # )

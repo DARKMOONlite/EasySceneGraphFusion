@@ -7,6 +7,7 @@ consistent canonical vocabulary before fusion.
 
 from __future__ import annotations
 from abc import ABC, abstractmethod
+from collections import Counter
 from uuid import UUID
 from sortedcontainers import SortedSet
 import spacy
@@ -67,20 +68,28 @@ class Standardiser(ABC):
         """Overwrite object labels and relationship predicates in-place."""
         objects_to_remove = []
         for obj in list(graph.objects.values()):
-            new_label = self.canonicalise_label(obj.label)
-            if new_label is None:
+            new_labels = Counter()
+            for label, score in obj.labels.items():
+                canonical = self.canonicalise_label(label)
+                if canonical is not None:
+                    new_labels[canonical] += score
+            if not new_labels:
                 objects_to_remove.append(obj.uid)
             else:
-                obj.label = new_label
+                obj.labels = dict(new_labels)
         for uid in objects_to_remove:
             graph.remove(uid)
         relationships_to_remove = []
         for uid, rel in list(graph.relationships.items()):
-            new_predicate = self.canonicalise_predicate(rel.predicate)
-            if new_predicate is None:
+            new_predicates = Counter()
+            for predicate, score in rel.predicates.items():
+                canonical = self.canonicalise_predicate(predicate)
+                if canonical is not None:
+                    new_predicates[canonical] += score
+            if not new_predicates:
                 relationships_to_remove.append(uid)
             else:
-                rel.predicate = new_predicate
+                rel.predicates = dict(new_predicates)
         for uid in relationships_to_remove:
             graph.remove_relationship(uid)
                 

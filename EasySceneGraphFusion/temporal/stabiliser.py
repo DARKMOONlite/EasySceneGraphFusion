@@ -88,7 +88,7 @@ class TemporalStabaliser:
             
             for idx, obj in enumerate(scene.objects.values()):
                 if isinstance(obj.bbox, BoundingBox):
-                    class_id = label_to_class_id.setdefault(obj.label, len(label_to_class_id))
+                    class_id = label_to_class_id.setdefault(obj.best_label, len(label_to_class_id))
                     detections[idx] = [
                         obj.bbox.x_min,
                         obj.bbox.y_min,
@@ -129,7 +129,7 @@ class TemporalStabaliser:
                 for node in unique_nodes
             ]
             scene_graphs = [tracked_graphs[node.frame_idx] for node in unique_nodes]
-            temporal_graph.add_link(instances=instances, scene_graphs=scene_graphs, class_=instances[0].label)
+            temporal_graph.add_link(instances=instances, scene_graphs=scene_graphs, class_=instances[0].best_label)
         
         self.tracker.reset()
         

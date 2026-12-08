@@ -19,7 +19,7 @@ from ..core.io import (
     scene_graph_to_dict,
 )
 from .standardiser import Standardiser
-from .comparison import  compare_paths, compare_scene_graphs
+from .comparison import compare_paths, compare_scene_graphs, compare_triplet_f1
 from .wordnet import WuPalmerStandardiser
 
 __all__ = [
@@ -38,5 +38,6 @@ __all__ = [
     "scene_graph_to_dict",
     "comparison",
     "compare_paths",
-    "compare_scene_graphs"
+    "compare_scene_graphs",
+    "compare_triplet_f1",
 ]

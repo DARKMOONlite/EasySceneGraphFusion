@@ -67,7 +67,7 @@ class SceneGraphTests(unittest.TestCase):
         self.assertIs(self.graph.object_by_uid(self.dog.uid), self.dog)
         self.assertIsNone(self.graph.object_by_uid(uuid4()))
         self.assertEqual(self.graph.objects_by_label("DOG"), [self.dog, self.other_dog])
-        self.dog.label = "hound"
+        self.dog.labels = "hound"
         self.assertEqual(self.graph.objects_by_label("dog"), [self.other_dog])
         self.assertEqual(self.graph.relationships_for(self.dog.uid), [self.forward, self.reverse])
         self.assertEqual(self.graph.relationships_for(uuid4()), [])
@@ -159,8 +159,8 @@ class SceneGraphTests(unittest.TestCase):
 
     def test_visualisation_uses_current_labels_and_predicates(self):
         self.graph.relationships = {self.forward.uid: self.forward}
-        self.dog.label = "hound"
-        self.forward.predicate = "on"
+        self.dog.labels = "hound"
+        self.forward.predicates = "on"
         for render in (visualise_graph, SceneGraph.visualise):
             with self.subTest(render=render):
                 with patch("EasySceneGraphFusion.core.visualisation._draw_network") as draw:

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 from copy import deepcopy
 from EasySceneGraphFusion.core.classes import SceneObject, SceneGraph, Relationship
+from EasySceneGraphFusion.core.labels import merge_scores
 
 
 
@@ -53,9 +54,11 @@ class TemporalSceneGraph:
                 representative_uid_by_object_uid[instance.uid] = representative_uid
 
         merged_objects: dict[UUID, SceneObject] = {}
+        object_groups: dict[UUID, list[SceneObject]] = {}
         for graph in self.graphs:
             for obj in graph.objects.values():
                 merged_uid = representative_uid_by_object_uid.get(obj.uid, obj.uid)
+                object_groups.setdefault(merged_uid, []).append(obj)
                 existing = merged_objects.get(merged_uid)
                 if existing is None:
                     merged_obj = deepcopy(obj)
@@ -64,28 +67,29 @@ class TemporalSceneGraph:
                     continue
                 existing.attributes = list(dict.fromkeys(existing.attributes + obj.attributes))
                 if obj.confidence > existing.confidence:
-                    existing.label = obj.label
                     existing.bbox = obj.bbox
                     existing.source = obj.source
                     existing.confidence = obj.confidence
 
         for obj in merged_objects.values():
+            group = object_groups[obj.uid]
+            obj.labels = merge_scores([item.labels for item in group], [item.confidence for item in group])
             compressed_graph.add_object(obj)
-        seen_relationships: set[tuple[UUID, str, UUID]] = set()
+        seen_relationships: set[tuple[UUID, tuple[tuple[str, float], ...], UUID]] = set()
         for graph in self.graphs:
             for rel in graph.relationships.values():
                 subject_uid = representative_uid_by_object_uid.get(rel.subject_uid, rel.subject_uid)
                 object_uid = representative_uid_by_object_uid.get(rel.object_uid, rel.object_uid)
                 if subject_uid == object_uid:
                     continue
-                key = (subject_uid, rel.predicate, object_uid)
+                key = (subject_uid, tuple(sorted(rel.predicates.items())), object_uid)
                 if key in seen_relationships:
                     continue
                 seen_relationships.add(key)
                 compressed_graph.add_relationship(
                     Relationship(
                         subject_uid=subject_uid,
-                        predicate=rel.predicate,
+                        predicates=rel.predicates,
                         object_uid=object_uid,
                         confidence=rel.confidence,
                         source=rel.source,

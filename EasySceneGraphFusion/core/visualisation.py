@@ -40,9 +40,9 @@ def visualise_graph(
     """Draw a network diagram, optionally onto an existing Matplotlib axis."""
     network = nx.Graph()
     for obj in graph.objects.values():
-        network.add_node(obj.uid, label=obj.label)
+        network.add_node(obj.uid, label=obj.best_label)
     for rel in graph.relationships.values():
-        network.add_edge(rel.subject_uid, rel.object_uid, label=rel.predicate)
+        network.add_edge(rel.subject_uid, rel.object_uid, label=rel.best_predicate)
 
     _draw_network(
         network=network, and_node_labels=node_labels, and_edge_labels=edge_labels,
@@ -113,7 +113,7 @@ def overlay_graph(graph: SceneGraph, image: Image.Image, font_size: int = 14) ->
     predicates_by_endpoints = defaultdict(list)
     for relationship in graph.relationships.values():
         predicates_by_endpoints[relationship.subject_uid, relationship.object_uid].append(
-            relationship.predicate
+            relationship.best_predicate
         )
 
     for (subject_uid, object_uid), predicates in predicates_by_endpoints.items():
@@ -132,7 +132,7 @@ def overlay_graph(graph: SceneGraph, image: Image.Image, font_size: int = 14) ->
     for object_, colour in objects:
         box = object_.bbox
         draw.rectangle((box.x_min, box.y_min, box.x_max, box.y_max), outline=colour, width=2)
-        label = object_.label
+        label = object_.best_label
         _, _, _, bottom = draw.textbbox((0, 0), label, font=font)
         x, y = box.x_min, max(0, box.y_min - bottom - 3)
         left, top, right, bottom = draw.textbbox((x, y), label, font=font)

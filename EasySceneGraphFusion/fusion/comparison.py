@@ -6,15 +6,17 @@ to load and standardise JSON files before comparing them.
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass
+from math import fsum, isclose
 from pathlib import Path
 from typing import Iterable
 from uuid import UUID
 
 from tqdm import tqdm
+from scipy.optimize import linear_sum_assignment
 
 from EasySceneGraphFusion.core.classes import SceneGraph
+from EasySceneGraphFusion.core.labels import distribution_overlap
 from EasySceneGraphFusion.core.io import load_scene_graph_json
 from EasySceneGraphFusion.fusion.matching import match_graphs
 from EasySceneGraphFusion.fusion.wordnet import WuPalmerStandardiser
@@ -22,18 +24,18 @@ from EasySceneGraphFusion.fusion.wordnet import WuPalmerStandardiser
 
 @dataclass(frozen=True)
 class ElementComparison:
-    """Counts and Dice similarity for one scene-graph element type."""
+    """Data class to store counts and Dice similarity for one scene-graph element type."""
 
     graph_a_count: int # Number of elements in graph A.
     graph_b_count: int # Number of elements in graph B.
-    shared_count: int # Number of elements shared between graph A and graph B.
+    shared_count: float # Shared elements, or predicate probability mass.
 
     @property
-    def only_in_a(self) -> int:
+    def only_in_a(self) -> float:
         return self.graph_a_count - self.shared_count
 
     @property
-    def only_in_b(self) -> int:
+    def only_in_b(self) -> float:
         return self.graph_b_count - self.shared_count
 
     @property
@@ -44,7 +46,7 @@ class ElementComparison:
 
 @dataclass(frozen=True)
 class SceneGraphComparison:
-    """Object and relationship comparison results."""
+    """Data class to store object and relationship comparison results."""
 
     objects: ElementComparison # Comparison results for objects in the scene graph.
     relationships: ElementComparison # Comparison results for relationships in the scene graph.
@@ -60,12 +62,12 @@ class SceneGraphComparison:
     @property
     def has_differences(self) -> bool: 
         """Whether either graph has unmatched objects or relationships."""
-        return self.overall.similarity != 1.0
+        return not isclose(self.overall.similarity, 1.0, rel_tol=0.0, abs_tol=1e-12)
 
 
 @dataclass(frozen=True)
 class FolderComparison:
-    """Aggregate results of comparing matching graphs from two folders."""
+    """Data class to aggregate results of comparing matching graphs from two folders."""
 
     matched_count: int
     graph_a_only_count: int
@@ -74,7 +76,7 @@ class FolderComparison:
     comparison: SceneGraphComparison
 
 
-def find_scene_graph_pairs(
+def _find_scene_graph_pairs(
     graph_a_path: Path, graph_b_path: Path
 ) -> tuple[list[tuple[Path, Path]], int, int]:
     """Return matching JSON pairs and counts of JSON files unique to each path."""
@@ -97,7 +99,7 @@ def find_scene_graph_pairs(
     )
 
 
-def aggregate_comparisons(
+def _aggregate_comparisons(
     comparisons: Iterable[SceneGraphComparison],
     graph_a_only_count: int = 0,
     graph_b_only_count: int = 0,
@@ -144,42 +146,43 @@ def compare_scene_graphs(
     semantic_threshold: float = 0.6,
     require_spatial_overlap: bool = True,
 ) -> SceneGraphComparison:
-    """Compare standardised graphs using shared one-to-one object matching.
+    """Compare standardised graphs using one-to-one object matching.
 
-    A relationship is shared when its subject and object are matched
-    and its standardised predicate is identical in both graphs.
+    Matched endpoints share predicate probability mass. Parallel edges are
+    assigned one-to-one to maximise shared mass, without semantic expansion.
     """
     object_matches = match_graphs(
         [graph_a, graph_b], iou_threshold=iou_threshold,
         semantic_threshold=semantic_threshold,
         require_spatial_overlap=require_spatial_overlap,
     )
-    object_mapping: dict[UUID, UUID] = {
-        match.obj_a.uid: match.obj_b.uid for match in object_matches
-    }
-    graph_b_relationships = Counter(
-        (
-            relationship.subject_uid,
-            relationship.predicate,
-            relationship.object_uid,
-        )
-        for relationship in graph_b.relationships.values()
-    )
 
-    shared_relationships = 0
+    # Create a mapping from object UIDs in graph A to their corresponding matched UIDs in graph B.
+    object_mapping: dict[UUID, UUID] = {match.obj_a.uid: match.obj_b.uid for match in object_matches}
+    graph_b_relationships = {}
+    for relationship in graph_b.relationships.values():
+        endpoints = (relationship.subject_uid, relationship.object_uid)
+        graph_b_relationships.setdefault(endpoints, []).append(relationship)
+    graph_a_relationships = {}
     for relationship in graph_a.relationships.values():
         mapped_subject = object_mapping.get(relationship.subject_uid)
         mapped_object = object_mapping.get(relationship.object_uid)
         if mapped_subject is None or mapped_object is None:
             continue
-        candidate = (
-            mapped_subject,
-            relationship.predicate,
-            mapped_object,
-        )
-        if graph_b_relationships[candidate] > 0:
-            shared_relationships += 1
-            graph_b_relationships[candidate] -= 1
+        graph_a_relationships.setdefault((mapped_subject, mapped_object), []).append(relationship)
+
+    shared_scores = []
+    for endpoints, relationships in graph_a_relationships.items():
+        other = graph_b_relationships.get(endpoints, [])
+        if not other:
+            continue
+        scores = [
+            [distribution_overlap(rel.predicate, candidate.predicate) for candidate in other]
+            for rel in relationships
+        ]
+        rows, columns = linear_sum_assignment(scores, maximize=True)
+        shared_scores.extend(scores[row][column] for row, column in zip(rows, columns))
+    shared_relationships = fsum(shared_scores)
 
     return SceneGraphComparison(
         objects=ElementComparison(
@@ -195,6 +198,63 @@ def compare_scene_graphs(
     )
 
 
+def compare_triplet_f1(
+    graph_a: SceneGraph, graph_b: SceneGraph, *, soft: bool = False) -> float:
+    """Compare directed label triplet multisets, independent of boxes and UUIDs.
+
+    Hard F1 uses the best label/predicate. Soft F1 multiplies candidate
+    probabilities (assuming independence) and compares aggregated shared mass.
+    Both empty triplet collections score one; one empty collection scores zero.
+    """
+    counts = []
+    for graph in (graph_a, graph_b):
+        contributions = {}
+        for rel in graph.relationships.values():
+            if rel.subject_uid not in graph.objects or rel.object_uid not in graph.objects:
+                raise ValueError("Triplet relationship endpoints must belong to the graph.")
+            subject = graph.objects[rel.subject_uid]
+            object_ = graph.objects[rel.object_uid]
+            subjects = subject.labels if soft else {subject.best_label: 1.0}
+            predicates = rel.predicates if soft else {rel.best_predicate: 1.0}
+            objects = object_.labels if soft else {object_.best_label: 1.0}
+            for subject_label, subject_score in subjects.items():
+                for predicate, predicate_score in predicates.items():
+                    for object_label, object_score in objects.items():
+                        key = (subject_label, predicate, object_label)
+                        contributions.setdefault(key, []).append(subject_score * predicate_score * object_score)
+        counts.append({key: fsum(values) for key, values in contributions.items()})
+    a, b = counts
+    total = fsum(a.values()) + fsum(b.values())
+    shared = fsum(min(score, b.get(key, 0.0)) for key, score in a.items())
+    return 1.0 if total == 0 else min(1.0, 2 * shared / total)
+
+
+def compare_triplet_recall_k(graph_a: SceneGraph, graph_b: SceneGraph, k: int, *, soft: bool = False) -> float:
+    """Compute the recall at top-k for directed label triplets."""
+    counts = []
+    for graph in (graph_a, graph_b):
+        contributions = {}
+        for rel in graph.relationships.values():
+            if rel.subject_uid not in graph.objects or rel.object_uid not in graph.objects:
+                raise ValueError("Triplet relationship endpoints must belong to the graph.")
+            subject = graph.objects[rel.subject_uid]
+            object_ = graph.objects[rel.object_uid]
+            subjects = subject.labels if soft else {subject.best_label: 1.0}
+            predicates = rel.predicates if soft else {rel.best_predicate: 1.0}
+            objects = object_.labels if soft else {object_.best_label: 1.0}
+            for subject_label, subject_score in subjects.items():
+                for predicate, predicate_score in predicates.items():
+                    for object_label, object_score in objects.items():
+                        key = (subject_label, predicate, object_label)
+                        contributions.setdefault(key, []).append(subject_score * predicate_score * object_score)
+        counts.append({key: fsum(values) for key, values in contributions.items()})
+    a, b = counts
+    top_k_a = sorted(a.items(), key=lambda item: item[1], reverse=True)[:k]
+    top_k_keys = {key for key, _ in top_k_a}
+    shared = fsum(min(a.get(key, 0.0), b.get(key, 0.0)) for key in top_k_keys)
+    total = fsum(a.get(key, 0.0) for key in top_k_keys)
+    return 1.0 if total == 0 else min(1.0, shared / total)
+
 def format_comparison_table(comparison: SceneGraphComparison) -> str:
     """Return the comparison as a Markdown table."""
     rows = (
@@ -208,7 +268,7 @@ def format_comparison_table(comparison: SceneGraphComparison) -> str:
     ]
     lines.extend(
         "| {name} | {result.graph_a_count} | {result.graph_b_count} | "
-        "{result.shared_count} | {result.only_in_a} | {result.only_in_b} | "
+        "{result.shared_count:g} | {result.only_in_a:g} | {result.only_in_b:g} | "
         "{result.similarity:.1%} |".format(name=name, result=result)
         for name, result in rows
     )
@@ -225,7 +285,7 @@ def compare_paths(
     require_spatial_overlap: bool = True,
 ) -> FolderComparison:
     """Compare a pair of JSON files or all relative-path matches in two folders."""
-    pairs, graph_a_only_count, graph_b_only_count = find_scene_graph_pairs(
+    pairs, graph_a_only_count, graph_b_only_count = _find_scene_graph_pairs(
         graph_a_path, graph_b_path
     )
     comparisons = []
@@ -239,7 +299,7 @@ def compare_paths(
             semantic_threshold=semantic_threshold,
             require_spatial_overlap=require_spatial_overlap,
         ))
-    return aggregate_comparisons(
+    return _aggregate_comparisons(
         comparisons, graph_a_only_count, graph_b_only_count
     )
 

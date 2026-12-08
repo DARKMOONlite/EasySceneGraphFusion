@@ -80,7 +80,7 @@ class SceneGraphFusionTests(unittest.TestCase):
         self.assertEqual(len(matches), 2)
         self.assertEqual(len({match.obj_a.uid for match in matches}), 2)
         self.assertEqual(len({match.obj_b.uid for match in matches}), 2)
-        person_match = next(match for match in matches if match.obj_b.label == "person")
+        person_match = next(match for match in matches if match.obj_b.best_label == "person")
         self.assertIs(person_match.obj_a, preferred)
         direct_matches, unmatched = match_objects(
             list(second.objects.values()), list(first.objects.values())
@@ -190,7 +190,7 @@ class SceneGraphFusionTests(unittest.TestCase):
 
         merged = SceneGraphFusion().merge_scene_graphs([standardised])
 
-        self.assertEqual([obj.label for obj in merged.objects.values()], ["person"])
+        self.assertEqual([obj.best_label for obj in merged.objects.values()], ["person"])
         self.assertFalse(merged.relationships)
         self.assertEqual(len(graph.objects), 2)
         self.assertEqual(len(graph.relationships), 1)
@@ -198,7 +198,7 @@ class SceneGraphFusionTests(unittest.TestCase):
     def test_exact_relationship_merging_uses_updated_predicates(self):
         first = self.make_graph(1, predicate="above", confidence=0.6)
         second = self.make_graph(2, confidence=0.9)
-        next(iter(first.relationships.values())).predicate = "on"
+        next(iter(first.relationships.values())).predicates = "on"
 
         merged = SceneGraphFusion(FusionConfig(relationship_merge_mode="exact")).merge_scene_graphs(
             [first, second]
@@ -206,7 +206,7 @@ class SceneGraphFusionTests(unittest.TestCase):
 
         self.assertEqual(len(merged.relationships), 1)
         relationship = next(iter(merged.relationships.values()))
-        self.assertEqual(relationship.predicate, "on")
+        self.assertEqual(relationship.predicates, {"on": 1.0})
         self.assertEqual(relationship.source, "source-1+source-2")
         self.assertEqual(relationship.uid, next(iter(second.relationships)))
 
@@ -238,7 +238,7 @@ class SceneGraphFusionTests(unittest.TestCase):
                 merged = fusion.merge_scene_graphs(graphs)
 
                 self.assertEqual(len(merged.relationships), 1)
-                self.assertEqual(next(iter(merged.relationships.values())).predicate, "above")
+                self.assertEqual(next(iter(merged.relationships.values())).best_predicate, "above")
 
     def test_single_edge_mode_selects_after_combining_relationship_confidences(self):
         graphs = [
@@ -254,7 +254,7 @@ class SceneGraphFusionTests(unittest.TestCase):
 
         self.assertEqual(len(merged.relationships), 1)
         relationship = next(iter(merged.relationships.values()))
-        self.assertEqual(relationship.predicate, "above")
+        self.assertEqual(relationship.predicates, {"above": 1.0})
         self.assertAlmostEqual(relationship.confidence, 0.84)
 
     def test_multigraph_fusion_preserves_distinct_relationships(self):
@@ -265,7 +265,7 @@ class SceneGraphFusionTests(unittest.TestCase):
                 merged = fusion.merge_scene_graphs(graphs)
 
                 self.assertEqual(len(merged.relationships), 2)
-                self.assertEqual({rel.predicate for rel in merged.relationships.values()}, {"above", "on"})
+                self.assertEqual({rel.best_predicate for rel in merged.relationships.values()}, {"above", "on"})
 
     def test_no_merging_preserves_relationship_ids_even_for_identical_predicates(self):
         graphs = [self.make_graph(1, confidence=0.1), self.make_graph(2)]
@@ -283,7 +283,7 @@ class SceneGraphFusionTests(unittest.TestCase):
         for graph in graphs:
             for uid, relationship in graph.relationships.items():
                 actual = merged.relationships[uid]
-                self.assertEqual(actual.predicate, relationship.predicate)
+                self.assertEqual(actual.predicates, relationship.predicates)
                 self.assertEqual(actual.confidence, relationship.confidence)
                 self.assertEqual(actual.source, relationship.source)
         self.assertEqual(graphs, before)

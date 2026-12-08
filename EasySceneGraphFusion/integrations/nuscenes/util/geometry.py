@@ -166,7 +166,7 @@ def anno2d_to_scene_object(anno:Annotation2d) -> SceneObject:
 
 
     return SceneObject(
-        label= anno.type,
+        labels= anno.type,
         bbox=anno.results,
         uid=anno.token,
     )

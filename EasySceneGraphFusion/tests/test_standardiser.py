@@ -76,10 +76,10 @@ class StandardiserTests(unittest.TestCase):
 
         self.assertIs(result, graph)
         self.assertIs(graph.objects[dog.uid], dog)
-        self.assertEqual(dog.label, "dog")
+        self.assertEqual(dog.labels, {"dog": 1.0})
         self.assertIs(graph.relationships[relationship_uid], relationship)
         self.assertEqual(relationship.uid, relationship_uid)
-        self.assertEqual(relationship.predicate, "stand")
+        self.assertEqual(relationship.predicates, {"stand": 1.0})
 
     def test_standardisation_keeps_distinct_relationship_ids_when_predicates_converge(self):
         graph = SceneGraph("frame")
@@ -92,7 +92,7 @@ class StandardiserTests(unittest.TestCase):
         self.standardiser.standardise(graph)
 
         self.assertEqual(set(graph.relationships), {near.uid, beside.uid})
-        self.assertEqual([rel.predicate for rel in graph.relationships.values()], ["near", "near"])
+        self.assertEqual([rel.predicates for rel in graph.relationships.values()], [{"near": 1.0}, {"near": 1.0}])
 
     def test_standardised_predicate_is_used_in_summary_export_and_blacklist(self):
         graph = SceneGraph("frame")
@@ -103,9 +103,9 @@ class StandardiserTests(unittest.TestCase):
 
         self.standardiser.standardise(graph)
 
-        self.assertEqual(relationship.predicate, "on")
+        self.assertEqual(relationship.predicates, {"on": 1.0})
         self.assertEqual(graph.to_dict()["predicates"], ["on"])
-        self.assertEqual(scene_graph_to_dict(graph)["relationships"][0]["predicate"], "on")
+        self.assertEqual(scene_graph_to_dict(graph)["relationships"][0]["predicate"], {"on": 1.0})
         blacklist_scene_graph(graph, relationship_blacklist={"on"})
         self.assertFalse(graph.relationships)
         self.assertEqual(len(graph.objects), 2)
@@ -134,3 +134,27 @@ class StandardiserTests(unittest.TestCase):
 
         self.assertEqual(len(graph.objects), 2)
         self.assertEqual(list(graph.relationships.values()), [retained])
+
+    def test_candidates_collapse_and_filter_without_losing_valid_endpoints(self):
+        graph = SceneGraph("frame")
+        dog = graph.add_object(SceneObject({"dogs": 2, "hound": 1, "cat": 1, "unknown": 1}))
+        cat = graph.add_object(SceneObject("cat"))
+        rel = graph.add_relationship(Relationship(dog.uid, {"beside": 2, "near": 1, "unknown": 1}, cat.uid))
+        self.standardiser.set_vocabulary({"dog", "cat"}, {"near"}, strict=True)
+        self.standardiser.set_forced_synonym_maps({"hound": "dog"}, {"beside": "near"})
+
+        self.standardiser.standardise(graph)
+
+        self.assertEqual(set(dog.labels), {"cat", "dog"})
+        self.assertAlmostEqual(dog.labels["cat"], 0.25)
+        self.assertAlmostEqual(dog.labels["dog"], 0.75)
+        self.assertEqual(rel.predicates, {"near": 1.0})
+        blacklist_scene_graph(graph, {"dog"}, {"above"})
+        self.assertEqual(dog.labels, {"cat": 1.0})
+        self.assertIn(rel.uid, graph.relationships)
+        rel.predicates = {"near": 3, "on": 1}
+        blacklist_scene_graph(graph, relationship_blacklist={"near"})
+        self.assertEqual(rel.predicates, {"on": 1.0})
+        blacklist_scene_graph(graph, {"cat"})
+        self.assertFalse(graph.objects)
+        self.assertFalse(graph.relationships)

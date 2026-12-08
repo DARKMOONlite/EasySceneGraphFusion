@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import sqrt
+from math import fsum, sqrt
 from uuid import UUID
 
 from EasySceneGraphFusion.core.classes import Relationship, SceneGraph, SceneObject
+from EasySceneGraphFusion.core.labels import distribution_overlap
 from EasySceneGraphFusion.fusion.wordnet import WordNetType, wup_confidence
 
 
@@ -33,6 +34,15 @@ class ObjectMatch:
         return sqrt(obj1.confidence * obj2.confidence) * (iou + semantic_score) / 2.0
 
 
+def _object_key(obj: SceneObject) -> tuple:
+    bbox = obj.bbox
+    return (
+        tuple(sorted(obj.labels.items())),
+        () if bbox is None else (bbox.x_min, bbox.y_min, bbox.x_max, bbox.y_max),
+        tuple(sorted(obj.attributes)), obj.confidence, obj.source, str(obj.uid),
+    )
+
+
 def compute_iou(a: SceneObject, b: SceneObject) -> float:
     if a.bbox is None or b.bbox is None:
         return 0.0
@@ -44,18 +54,26 @@ def semantic_similarity(
     b: SceneObject | Relationship,
     word_type=WordNetType.NOUN,
 ) -> float:
-    """Return 1.0 for identical labels or predicates, else use Wu-Palmer."""
+    """Match exact mass first, then score remaining mass using Wu-Palmer."""
     if type(a) != type(b):
         return 0.0
     if isinstance(a, Relationship) and isinstance(b, Relationship):
-        la, lb = a.predicate, b.predicate
+        la, lb = a.predicates, b.predicates
     elif isinstance(a, SceneObject) and isinstance(b, SceneObject):
-        la, lb = a.label, b.label
+        la, lb = a.labels, b.labels
     else:
         return 0.0
-    if la == lb:
-        return 1.0
-    return wup_confidence(la, lb, word_type=word_type)
+    overlap = distribution_overlap(la, lb)
+    if overlap == 1.0:
+        return overlap
+    remaining_a = {label: max(0.0, score - lb.get(label, 0.0)) for label, score in la.items()}
+    remaining_b = {label: max(0.0, score - la.get(label, 0.0)) for label, score in lb.items()}
+    semantic_mass = fsum(
+        score_a * score_b * wup_confidence(label_a, label_b, word_type=word_type)
+        for label_a, score_a in remaining_a.items() if score_a > 0
+        for label_b, score_b in remaining_b.items() if score_b > 0
+    )
+    return min(1.0, overlap + semantic_mass / (1.0 - overlap))
 
 
 def score_object_pair(
@@ -100,7 +118,9 @@ def match_objects(
             if candidate is not None:
                 candidates.append(candidate)
 
-    candidates.sort(key=lambda candidate: candidate.confidence(), reverse=True)
+    candidates.sort(key=lambda candidate: (
+        candidate.confidence(), _object_key(candidate.obj_a), _object_key(candidate.obj_b),
+    ), reverse=True)
     used_base: set[UUID] = set()
     used_incoming: set[UUID] = set()
     matches: list[ObjectMatch] = []

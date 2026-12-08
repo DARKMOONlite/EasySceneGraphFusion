@@ -5,7 +5,7 @@ The fusion pipeline:
        (IoU on bounding boxes) and semantic similarity (canonical labels from
        the Standardiser).
     2. **Object merging** — matched objects are collapsed into a single node,
-       keeping the most confident / specific label, and unioning attributes.
+       averaging candidate probabilities and unioning attributes.
     3. **Relationship merging** — relationships are re-pointed at the merged
        nodes; duplicates (same subject, predicate, object) are collapsed.
     4. **Conflict handling** — spatially overlapping objects with incompatible
@@ -14,13 +14,14 @@ The fusion pipeline:
 
 from __future__ import annotations
 
-from dataclasses import astuple, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from typing import Callable, Hashable, Literal
 from uuid import UUID
 
 from EasySceneGraphFusion.core.classes import BoundingBox, Relationship, SceneGraph, SceneObject
+from EasySceneGraphFusion.core.labels import merge_scores
 from EasySceneGraphFusion.fusion.matching import (
-    ObjectMatch, match_graphs, score_object_pair, semantic_similarity,
+    ObjectMatch, _object_key, match_graphs, score_object_pair, semantic_similarity,
 )
 from EasySceneGraphFusion.fusion.wordnet import WordNetType
 from scipy.cluster.hierarchy import DisjointSet
@@ -39,7 +40,7 @@ class FusionConfig:
     overlapping (candidate match)."""
 
     semantic_threshold: float = 0.6
-    """Minimum Wu-Palmer similarity score (on canonical labels) to accept a
+    """Minimum distribution similarity (exact mass plus Wu-Palmer residual) to accept a
     semantic match between two objects. if set to 0.0, any non-zero similarity is accepted."""
     relationship_semantic_threshold: float = 0.8
 
@@ -116,7 +117,9 @@ class SceneGraphFusion :
         #? sorts first by the score, then by the object attributes to ensure deterministic ordering. This is important for reproducibility and consistency across runs.
         uid_set = DisjointSet([obj.uid for obj in objects]) # union-find structure to track which objects have been merged together
         uid_to_scene_graph_id = {obj.uid: obj.scene_graph_id for obj in objects}
-        for _, obj_a, obj_b in sorted(candidates, key=lambda candidate: (candidate[0], astuple(candidate[1]), astuple(candidate[2]))  , reverse=True): # ponytail: global greedy matching
+        for _, obj_a, obj_b in sorted(candidates, key=lambda candidate: (
+            candidate[0], sorted((_object_key(candidate[1]), _object_key(candidate[2]))),
+        ), reverse=True):
             if obj_a.uid == obj_b.uid: 
                 continue
             scene_graphs_a = {uid_to_scene_graph_id[uid] for uid in uid_set.subset(obj_a.uid)}
@@ -126,9 +129,9 @@ class SceneGraphFusion :
             uid_set.merge(obj_a.uid, obj_b.uid)
 
         
-        merged_objects = self.merge_objects(scene_graphs, uid_set)
+        merged_objects = self._merge_objects(scene_graphs, uid_set)
 
-        merged_relationships:list[Relationship] = self.merge_relationships(scene_graphs,uid_set)
+        merged_relationships:list[Relationship] = self._merge_relationships(scene_graphs,uid_set)
         
         merged = SceneGraph(
             image_id=scene_graphs[0].image_id,
@@ -144,33 +147,34 @@ class SceneGraphFusion :
     # ------------------------------------------------------------------
 
     
-    def merge_objects(self,scene_graphs:list[SceneGraph],uid_set:DisjointSet)->list[SceneObject]:
+    def _merge_objects(self,scene_graphs:list[SceneGraph],uid_set:DisjointSet)->list[SceneObject]:
+        """Merge objects from multiple scene graphs based on UID subsets."""
         merged_objects:list[SceneObject] = []
         
         objects = [obj for graph in scene_graphs for obj in graph.objects.values()]
         
         for group in uid_set.subsets():
-            objs = [obj for obj in objects if obj.uid in group]
-            primary=max(objs, key=lambda obj: obj.confidence)
+            objs = sorted((obj for obj in objects if obj.uid in group), key=_object_key)
             merged_obj = SceneObject(
-                label=primary.label, # take the label from the most confident object
+                labels=merge_scores([obj.labels for obj in objs], [obj.confidence for obj in objs]),
                 bbox=self._merge_bboxes(objs),
                 attributes=sorted({attribute for obj in objs for attribute in obj.attributes}),
                 confidence=self._merge_confidences([obj.confidence for obj in objs]),
                 source=_join_sources(*(obj.source for obj in objs)),
-                uid=min((obj.uid for obj in objs), key=str),
+                uid=min((obj.uid for obj in objs), key=str), # just use the smallest one, as its consistent
             )
             merged_objects.append(merged_obj)
             # uid_remap.update({obj.uid: merged_obj.uid for obj in })
-        return merged_objects
+        return sorted(merged_objects, key=_object_key)
         
     # ------------------------------------------------------------------
     # Relationship merging
     # ------------------------------------------------------------------
 
-    def merge_relationships(
+    def _merge_relationships(
         self, scene_graphs: list[SceneGraph], uid_set: DisjointSet
     ) -> list[Relationship]:
+        """Merge relationships from multiple scene graphs based on UID subsets."""
         
         match self.config.relationship_merge_mode:
             case "none":
@@ -221,10 +225,10 @@ class SceneGraphFusion :
     def _group_relationships_exact(
         relationships: list[Relationship],
     ) -> list[list[Relationship]]:
-        """Group relationships by exact predicate match."""
-        groups: dict[str, list[Relationship]] = {}
+        """Group relationships by equal candidate probabilities."""
+        groups: dict[tuple[tuple[str, float], ...], list[Relationship]] = {}
         for relationship in relationships:
-            groups.setdefault(relationship.predicate, []).append(relationship)
+            groups.setdefault(tuple(sorted(relationship.predicates.items())), []).append(relationship)
         return list(groups.values())
 
     def _group_relationships_wupalmer(
@@ -245,8 +249,10 @@ class SceneGraphFusion :
             candidates,
             key=lambda candidate: (
                 candidate[0],
-                astuple(relationships[candidate[1]]),
-                astuple(relationships[candidate[2]]),
+                sorted((
+                    _relationship_key(relationships[candidate[1]]),
+                    _relationship_key(relationships[candidate[2]]),
+                )),
             ),
             reverse=True,
         ):
@@ -260,9 +266,11 @@ class SceneGraphFusion :
     def _merge_relationship_group(self, group: list[Relationship]) -> Relationship:
         if len(group) == 1:
             return group[0]
-        primary = max(group, key=lambda relationship: relationship.confidence)
+        group = sorted(group, key=_relationship_key)
+        primary = max(group, key=lambda relationship: (relationship.confidence, _relationship_key(relationship)))
         return replace(
             primary,
+            predicate=merge_scores([rel.predicates for rel in group], [rel.confidence for rel in group]),
             confidence=self._merge_confidences([relationship.confidence for relationship in group]),
             source=_join_sources(*(relationship.source for relationship in group)),
         )
@@ -298,6 +306,13 @@ class SceneGraphFusion :
             return 1.0 - product_inverse_confidence
         else:
             return max(confs)
+
+def _relationship_key(rel: Relationship) -> tuple:
+    return (
+        str(rel.subject_uid), tuple(sorted(rel.predicates.items())),
+        str(rel.object_uid), rel.confidence, rel.source, str(rel.uid),
+    )
+
 
 def _join_sources(*sources: str) -> str:
     """Combine source name strings, deduplicating."""
