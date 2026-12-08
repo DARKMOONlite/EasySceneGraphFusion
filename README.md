@@ -47,6 +47,54 @@ pip install .[fasttext]
 
 view the `cli` folder for scripts on how to use this package
 
+### Top-k labels and predicates
+
+`SceneObject.label` and `Relationship.predicate` store dictionaries of candidate
+probabilities. String inputs (including older JSON files) remain accepted as
+single-candidate distributions. Scores must be finite and nonnegative, with at
+least one positive score; blank candidates are rejected. Supplied scores are
+normalised to sum to one, discarding missing top-k probability mass.
+
+```python
+from EasySceneGraphFusion.core import SceneGraph, SceneObject, Relationship
+from EasySceneGraphFusion.fusion import compare_triplet_f1
+
+graph = SceneGraph("frame")
+dog = graph.add_object(SceneObject({"dog": 0.8, "wolf": 0.2}))
+car = graph.add_object(SceneObject("car"))
+graph.add_relationship(Relationship(dog.uid, {"on": 0.7, "above": 0.3}, car.uid))
+
+hard_f1 = compare_triplet_f1(graph, other_graph)
+soft_f1 = compare_triplet_f1(graph, other_graph, soft=True)
+```
+
+Use `best_label` / `best_predicate` when a string is needed. Assign a complete
+dictionary to update scores so it is validated and normalised; do not mutate
+individual entries. `objects_by_label()` searches all retained candidates.
+JSON exports now write dictionaries, so external consumers expecting strings
+must be updated.
+
+Standardisation sums probability mass when candidates map to the same canonical
+name. Strict vocabulary and blacklist filtering remove candidates and
+renormalise; empty objects are removed together with their incident edges.
+Matching uses exact shared probability mass first, then Wu-Palmer similarity
+on the remaining mass. Fusion averages distributions over each entire matched
+group, weighted by detection confidence (equal weights if all are zero).
+Detection confidence remains separate from candidate probabilities.
+
+Relationship `"exact"` merging requires equal predicate distributions;
+`"wupalmer"` compares distributions semantically; `"none"` retains separate
+edges. Candidate predicates represent alternatives for one edge, not multiple
+simultaneously true relationships.
+
+`compare_scene_graphs()` keeps one-to-one object matching and compares predicate
+overlap on matched endpoints, assigning parallel edges one-to-one. Its shared
+relationship counts can therefore be fractional. Triplet F1 ignores boxes and
+UUIDs and counts directed `(subject label, predicate, object label)` multisets,
+including duplicates. Hard F1 uses the best candidates; soft F1 multiplies the
+three probabilities, assuming independence, and compares shared triplet mass.
+Both empty triplet collections score one; one empty collection scores zero.
+
 ### Fusion
 Fuse a selection of scene graphs together, can deal with dissimilar vocabularies, by using the `natual language toolkit` and a knowledge graph, to link likely misclassifications. 
 ```bash
